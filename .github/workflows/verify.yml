@@ -30,8 +30,33 @@ jobs:
           path: dist/index.html
           if-no-files-found: error
 
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libsqlite3-dev g++
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - run: python3 tests/demo.py
+      - run: python3 tests/catchup.py target/release/quorum-node
+      - run: python3 tests/history.py target/release/quorum-node
+      - run: python3 tests/cluster.py --binary target/release/quorum-node --full --output target/report.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cluster-report
+          path: native/target/report.json
+          if-no-files-found: error
+
   deploy:
-    needs: verify
+    needs: [verify, native]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5

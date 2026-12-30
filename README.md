@@ -2,11 +2,52 @@
 
 [![Verify Quorum Lab](https://github.com/Ricoo05/quorum-lab/actions/workflows/verify.yml/badge.svg)](https://github.com/Ricoo05/quorum-lab/actions/workflows/verify.yml)
 
-**What happens when two servers both think they’re the leader?** Split a Raft cluster, send writes to both sides, and rewind to the exact millisecond their logs diverge. Then lower the quorum by one and see whether both sides can commit.
+**Which orders can still commit when two servers fail?** Quorum Lab is a sharded key-value store in Rust and C++17 with a browser lab for exploring Raft. Run five processes, stop their leaders, retry conditional writes and check the recovered data against each replica.
 
-**[Open the live demo](https://ricoo05.github.io/quorum-lab/)** · [Jump to the conflict](https://ricoo05.github.io/quorum-lab/#case=conflicting-commits&t=3000&view=compare) · [Offline app](https://github.com/Ricoo05/quorum-lab/raw/refs/heads/main/offline/Quorum-Lab.html) · [Protocol](docs/protocol.md) · [Experiments and CLI](docs/experiments.md) · [Safety checks](docs/audit.md)
+**[Try System design](https://ricoo05.github.io/quorum-lab/#system)** · [Run the cluster](native/README.md) · [Architecture and tradeoffs](docs/system-design.md) · [Test results](native/evidence.json) · [Offline app](https://github.com/Ricoo05/quorum-lab/raw/refs/heads/main/offline/Quorum-Lab.html)
 
-The demo runs entirely in your browser, with no account or install. To use it offline, save the HTML file and open it. The simulator, examples, icons and fonts are inside. You can also open `offline/Quorum-Lab.html` from a checkout.
+![Replica placement for order/1842 with one voter down, the measured failure matrix and native benchmark](docs/system.png)
+
+## Break a quorum
+
+In **System design**, enter `order/1842`. Its three voters are N3, N4 and N5. Stop N4. All five shards still have a majority. Stop N3 as well. S1 and S2 now refuse writes while the other three shards can progress. Click a matrix cell to explore another pair.
+
+The online app runs a placement model and includes a recorded five-process test report. **Export JSON** downloads the measured data. No backend or account is needed to explore the lab. To exercise the database, run the native binary locally.
+
+## Run the native store
+
+With Rust, a C++17 compiler, SQLite development files, protoc and Python installed, run
+
+```sh
+git clone https://github.com/Ricoo05/quorum-lab.git
+cd quorum-lab/native
+cargo build --release --locked
+python3 tests/demo.py --shell
+```
+
+The driver creates a temporary cluster, kills an elected leader, retries a reservation and checks every copy. Enter `1 {"op":"get","key":"order/1842"}` to read the order through node 1. Enter `quit` to clean up. The [native guide](native/README.md) covers persistent runs and the JSON protocol.
+
+| Layer | Implementation |
+| --- | --- |
+| [Gateway](native/src/gateway.rs) | UTF-8 key routing, leader hints, one-hop forwarding, bounded admission and timeouts |
+| [Replication](native/src/replica.rs) | Five independent raft-rs groups, three voters each, Protobuf over loopback UDP |
+| [Storage](native/storage/engine.cpp) | C++17 and SQLite WAL, transactional log replacement, version checks and persistent request receipts |
+| [Failure tests](native/tests/README.md) | Process kills, replica recovery, concurrent register histories and oversized batch regression |
+
+### What passed
+
+- All **15 single and paired process outages** matched the expected quorum on all five shards. The test verified 886 tracked keys on all three replicas after a full restart.
+- One of eight competing conditional writes succeeded. Retrying earlier requests preserved both successes and conflicts.
+- A separate history checker found valid sequential explanations for 150 concurrent histories covering 1,950 logical operations and 22 leader kills.
+- In [one short run](native/evidence.json) on one host, eight clients issued 800 writes at 3,199 writes/s with 3.54 ms p95 latency. [See the measurement limits](docs/system-design.md#capacity-and-tradeoffs).
+
+The native cluster trusts local processes, uses fixed membership and retains its log and receipts. The simulator below supports additional experiments, including snapshot transfer and deliberately incorrect voting rules.
+
+## Rewind a Raft election
+
+**[Open the simulator](https://ricoo05.github.io/quorum-lab/)** · [Jump to the conflict](https://ricoo05.github.io/quorum-lab/#case=conflicting-commits&t=3000&view=compare) · [Protocol](docs/protocol.md) · [Experiments and CLI](docs/experiments.md) · [Safety checks](docs/audit.md)
+
+The simulator, system model, report, icons and fonts are embedded in `offline/Quorum-Lab.html`. Open it in a browser even without a network connection.
 
 ![Quorum Lab showing server A replicating two writes across five nodes, a timeline and the event log](docs/simulator.png)
 
@@ -71,7 +112,7 @@ Open [127.0.0.1:4173](http://127.0.0.1:4173). The development server rebuilds on
 
 Each push to `main` runs the full suite. If it passes, the [workflow](.github/workflows/verify.yml) publishes the verified offline build to the `gh-pages` branch, which serves the live demo. After changing the app, run `npm run build` and copy `dist/index.html` to `offline/Quorum-Lab.html`, since CI requires the two to match.
 
-## How it works
+## How the simulator works
 
 | Component | Responsibility |
 | --- | --- |
@@ -83,7 +124,7 @@ Each push to `main` runs the full suite. If it passes, the [workflow](.github/wo
 
 The implementation follows the elections and replication rules in [Ongaro and Ousterhout’s Raft paper](https://raft.github.io/raft.pdf). This is a fixed-membership, in-memory simulation for experiments. It omits real storage, live RPCs, membership changes and the read protocol. The unsafe variant intentionally breaks quorum intersection.
 
-## Verification
+## Simulator verification
 
 The automated suite exercises all 81 distinct two-way partitions across the three supported cluster sizes, stale replies, voting, persistence, rollback protection, log compaction and independent checks on deliberately malformed histories. Browser tests run the distributable offline and compare its exported trace against the CLI engine.
 

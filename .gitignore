@@ -6,3 +6,6 @@ test-results/
 playwright-report/
 .env*
 *.log
+native/target/
+native/data/
+__pycache__/

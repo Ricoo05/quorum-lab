@@ -33,6 +33,7 @@ import { Packets } from './Packets.tsx'
 import { Playback } from './Playback.tsx'
 import { Topology } from './Topology.tsx'
 import './style.css'
+import { SystemDesign } from './SystemDesign.tsx'
 
 const descriptions = [
   'Split the cluster and watch a new leader emerge on the majority side.',
@@ -59,7 +60,7 @@ const conflicting = scenarios[4]
 const defaultView: View = { scenario: scenarios[0], time: 1495, compare: false }
 const initial = { ...defaultView, error: '' }
 try {
-  Object.assign(initial, readLink(location.hash))
+  if (location.hash !== '#system') Object.assign(initial, readLink(location.hash))
 } catch (e) {
   initial.error = (e as Error).message
 }
@@ -78,6 +79,7 @@ function Brand() {
 }
 
 function App() {
+  const [system, setSystem] = useState(location.hash === '#system')
   const [scenario, setScenario] = useState(initial.scenario)
   const [time, setTime] = useState(initial.time)
   const [playing, setPlaying] = useState(false)
@@ -91,7 +93,11 @@ function App() {
   const [past, setPast] = useState<Checkpoint[]>([])
   const [future, setFuture] = useState<Checkpoint[]>([])
   const file = useRef<HTMLInputElement>(null)
-  const unlinkedView = useRef<View>(defaultView)
+  // A visit to System design can separate multiple bare URLs. Keep their
+  // drafts distinct without writing simulation inputs into the address bar.
+  const drafts = useRef(new Map<number, View>())
+  const slot = useRef<number>(history.state?.slot ?? 0)
+  const nextSlot = useRef(slot.current)
   const runs = useMemo(
     () => ({
       raft: run({ ...scenario, mode: 'raft' }),
@@ -120,6 +126,14 @@ function App() {
     [trace, scenario, compare, runs],
   )
 
+  function simulator(comparing: boolean) {
+    if (system) {
+      slot.current = ++nextSlot.current
+      history.pushState({ slot: slot.current }, '', location.pathname + location.search)
+      setSystem(false)
+    }
+    setCompare(comparing)
+  }
   function close() {
     setDialog(null)
     setError('')
@@ -234,12 +248,20 @@ function App() {
     function follow(event: HashChangeEvent) {
       // The bare URL carries no replay data. Remember the local run before
       // leaving it, even if several shared links are visited before Back.
-      if (!new URL(event.oldURL).hash) unlinkedView.current = { scenario, time, compare }
+      if (!new URL(event.oldURL).hash) drafts.current.set(slot.current, { scenario, time, compare })
+      slot.current = history.state?.slot ?? 0
       try {
         const hash = new URL(event.newURL).hash
-        const view = hash ? readLink(hash) : unlinkedView.current
+        const designing = hash === '#system'
+        setSystem(designing)
+        if (designing) {
+          close()
+          setPlaying(false)
+          return
+        }
+        const view = hash ? readLink(hash) : (drafts.current.get(slot.current) ?? defaultView)
         if (!view) return
-        load(view.scenario, view.time)
+        if (view.scenario !== scenario || view.time !== time) load(view.scenario, view.time)
         setCompare(view.compare)
       } catch (e) {
         setError((e as Error).message)
@@ -252,6 +274,7 @@ function App() {
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (
+        system ||
         dialog ||
         e.altKey ||
         e.metaKey ||
@@ -296,197 +319,226 @@ function App() {
         <div className="wrap bar">
           <Brand />
           <nav>
-            <button onClick={() => setCompare(false)} aria-pressed={!compare}>
+            <button
+              onClick={() => {
+                location.hash = 'system'
+              }}
+              aria-pressed={system}
+            >
+              <Network />
+              System design
+            </button>
+            <button onClick={() => simulator(false)} aria-pressed={!system && !compare}>
               <Waypoints />
               Simulator
             </button>
-            <button onClick={() => setCompare(true)} aria-pressed={compare}>
+            <button onClick={() => simulator(true)} aria-pressed={!system && compare}>
               <GitCompareArrows />
               Compare
             </button>
-            <button onClick={() => open('finder')}>
+            <button
+              onClick={() => {
+                simulator(compare)
+                open('finder')
+              }}
+            >
               <FlaskConical />
               Fault finder
             </button>
           </nav>
-          <div className="tools">
-            <button className="link" onClick={() => open('guide')} aria-label="Guide">
-              <BookOpen />
-              <span>Guide</span>
-            </button>
-            <i className="divider" />
-            <input
-              hidden
-              type="file"
-              accept="application/json,.json"
-              ref={file}
-              onChange={(e) => {
-                const file = e.target.files?.[0]
-                e.target.value = ''
-                if (file) void read(file)
-              }}
-            />
-            <button
-              className="link"
-              aria-label="Import scenario"
-              title="Import scenario"
-              onClick={() => {
-                setPlaying(false)
-                file.current?.click()
-              }}
+          {system ? (
+            <a
+              className="native-source"
+              href="https://github.com/Ricoo05/quorum-lab/tree/main/native"
+              target="_blank"
+              rel="noreferrer"
             >
-              <Upload />
-              <span>Import</span>
-            </button>
-            <button
-              className="link"
-              aria-label={copied ? 'Link copied' : 'Copy link to this moment'}
-              title="Copy link to this moment"
-              onClick={() => void share()}
-            >
-              {copied ? <Check /> : <Link2 />}
-              <span aria-live="polite">{copied ? 'Copied' : 'Share'}</span>
-            </button>
-            <button
-              className="btn"
-              aria-label="Export scenario"
-              title="Export scenario"
-              onClick={() => save(scenario, 'quorum-' + scenario.seed)}
-            >
-              <Download />
-              <span>Export</span>
-            </button>
-          </div>
+              Source code <ArrowRight size={15} />
+            </a>
+          ) : (
+            <div className="tools">
+              <button className="link" onClick={() => open('guide')} aria-label="Guide">
+                <BookOpen />
+                <span>Guide</span>
+              </button>
+              <i className="divider" />
+              <input
+                hidden
+                type="file"
+                accept="application/json,.json"
+                ref={file}
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  e.target.value = ''
+                  if (file) void read(file)
+                }}
+              />
+              <button
+                className="link"
+                aria-label="Import scenario"
+                title="Import scenario"
+                onClick={() => {
+                  setPlaying(false)
+                  file.current?.click()
+                }}
+              >
+                <Upload />
+                <span>Import</span>
+              </button>
+              <button
+                className="link"
+                aria-label={copied ? 'Link copied' : 'Copy link to this moment'}
+                title="Copy link to this moment"
+                onClick={() => void share()}
+              >
+                {copied ? <Check /> : <Link2 />}
+                <span aria-live="polite">{copied ? 'Copied' : 'Share'}</span>
+              </button>
+              <button
+                className="btn"
+                aria-label="Export scenario"
+                title="Export scenario"
+                onClick={() => save(scenario, 'quorum-' + scenario.seed)}
+              >
+                <Download />
+                <span>Export</span>
+              </button>
+            </div>
+          )}
         </div>
       </header>
-      <main className="wrap">
-        {!dialog && warning}
-        <div className="heading">
-          <div>
-            <div className="title-row">
-              <h1>
-                <button aria-label={'Choose scenario, ' + scenario.name} onClick={() => open('scenarios')}>
-                  {scenario.name}
-                  <ChevronDown size={22} />
-                </button>
-              </h1>
-              {scenario.mode === 'unsafe' && !compare && <span className="badge red">Unsafe minority</span>}
-            </div>
-            <p>{description}</p>
-            {preset === 0 && !compare && (
-              <button className="lead" onClick={showConflict}>
-                See two leaders commit different values
-                <ArrowRight size={14} />
-              </button>
-            )}
-          </div>
-          <div className="toolbar">
-            <div className="history">
-              <button
-                className="icon"
-                title="Undo edit"
-                aria-label="Undo edit"
-                disabled={!past.length}
-                onClick={undo}
-              >
-                <Undo2 />
-              </button>
-              <button
-                className="icon"
-                title="Redo edit"
-                aria-label="Redo edit"
-                disabled={!future.length}
-                onClick={redo}
-              >
-                <Redo2 />
-              </button>
-              <button
-                className="icon"
-                title="Restart playback"
-                aria-label="Restart playback"
-                onClick={() => seek(0)}
-              >
-                <RotateCcw />
-              </button>
-              <button
-                className="icon"
-                title="Scenario settings"
-                aria-label="Scenario settings"
-                onClick={() => open('settings')}
-              >
-                <Settings2 />
-              </button>
-            </div>
-            <button className="btn" onClick={() => open('write')}>
-              <FilePenLine />
-              Write data
-            </button>
-            <button className="btn primary" onClick={() => open('fault')}>
-              <Zap />
-              Inject fault
-            </button>
-          </div>
-        </div>
-        {compare ? (
-          <>
-            <div className="panel compare-control">{playback}</div>
-            <div className="twins">
-              {(['raft', 'unsafe'] as const).map((mode) => (
-                <ComparePanel key={mode} data={runs[mode]} time={time} open={(n) => inspect(n, mode)} />
-              ))}
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="workspace">
-              <div className="panel cluster">
-                <div className="panel-head">
-                  <h2>
-                    <Network />
-                    Cluster topology
-                  </h2>
-                  <div className="stats">
-                    <span>
-                      Term <b>{Math.max(...frame.peers.map((p) => p.term))}</b>
-                    </span>
-                    <span>
-                      Quorum{' '}
-                      <b>
-                        {trace.quorum}/{scenario.size}
-                      </b>
-                    </span>
-                    <span className="mode">
-                      <i className={'dot ' + (playing ? 'green' : 'gray')} />
-                      {playing ? 'Running' : time === scenario.duration ? 'Ended' : 'Paused'}
-                    </span>
-                  </div>
-                </div>
-                <Topology
-                  frame={frame}
-                  trace={trace}
-                  time={time}
-                  onNode={(n) => inspect(n)}
-                  onPackets={() => open('packets')}
-                />
-                {playback}
+      {system ? (
+        <SystemDesign />
+      ) : (
+        <main className="wrap">
+          {!dialog && warning}
+          <div className="heading">
+            <div>
+              <div className="title-row">
+                <h1>
+                  <button aria-label={'Choose scenario, ' + scenario.name} onClick={() => open('scenarios')}>
+                    {scenario.name}
+                    <ChevronDown size={22} />
+                  </button>
+                </h1>
+                {scenario.mode === 'unsafe' && !compare && <span className="badge red">Unsafe minority</span>}
               </div>
-              <Events events={trace.events} time={time} seek={seek} />
+              <p>{description}</p>
+              {preset === 0 && !compare && (
+                <button className="lead" onClick={showConflict}>
+                  See two leaders commit different values
+                  <ArrowRight size={14} />
+                </button>
+              )}
             </div>
-            <Replication
-              frame={frame}
-              failed={failed}
-              onNode={(n) => inspect(n)}
-              onAudit={() => open('summary')}
-            />
-          </>
-        )}
-        <footer>
-          <span>Quorum Lab &nbsp; / &nbsp; Seed {scenario.seed}</span>
-          <button className="link" onClick={() => open('summary')}>
-            Run report · {seconds(scenario.duration)}
-          </button>
-        </footer>
-      </main>
+            <div className="toolbar">
+              <div className="history">
+                <button
+                  className="icon"
+                  title="Undo edit"
+                  aria-label="Undo edit"
+                  disabled={!past.length}
+                  onClick={undo}
+                >
+                  <Undo2 />
+                </button>
+                <button
+                  className="icon"
+                  title="Redo edit"
+                  aria-label="Redo edit"
+                  disabled={!future.length}
+                  onClick={redo}
+                >
+                  <Redo2 />
+                </button>
+                <button
+                  className="icon"
+                  title="Restart playback"
+                  aria-label="Restart playback"
+                  onClick={() => seek(0)}
+                >
+                  <RotateCcw />
+                </button>
+                <button
+                  className="icon"
+                  title="Scenario settings"
+                  aria-label="Scenario settings"
+                  onClick={() => open('settings')}
+                >
+                  <Settings2 />
+                </button>
+              </div>
+              <button className="btn" onClick={() => open('write')}>
+                <FilePenLine />
+                Write data
+              </button>
+              <button className="btn primary" onClick={() => open('fault')}>
+                <Zap />
+                Inject fault
+              </button>
+            </div>
+          </div>
+          {compare ? (
+            <>
+              <div className="panel compare-control">{playback}</div>
+              <div className="twins">
+                {(['raft', 'unsafe'] as const).map((mode) => (
+                  <ComparePanel key={mode} data={runs[mode]} time={time} open={(n) => inspect(n, mode)} />
+                ))}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="workspace">
+                <div className="panel cluster">
+                  <div className="panel-head">
+                    <h2>
+                      <Network />
+                      Cluster topology
+                    </h2>
+                    <div className="stats">
+                      <span>
+                        Term <b>{Math.max(...frame.peers.map((p) => p.term))}</b>
+                      </span>
+                      <span>
+                        Quorum{' '}
+                        <b>
+                          {trace.quorum}/{scenario.size}
+                        </b>
+                      </span>
+                      <span className="mode">
+                        <i className={'dot ' + (playing ? 'green' : 'gray')} />
+                        {playing ? 'Running' : time === scenario.duration ? 'Ended' : 'Paused'}
+                      </span>
+                    </div>
+                  </div>
+                  <Topology
+                    frame={frame}
+                    trace={trace}
+                    time={time}
+                    onNode={(n) => inspect(n)}
+                    onPackets={() => open('packets')}
+                  />
+                  {playback}
+                </div>
+                <Events events={trace.events} time={time} seek={seek} />
+              </div>
+              <Replication
+                frame={frame}
+                failed={failed}
+                onNode={(n) => inspect(n)}
+                onAudit={() => open('summary')}
+              />
+            </>
+          )}
+          <footer>
+            <span>Quorum Lab &nbsp; / &nbsp; Seed {scenario.seed}</span>
+            <button className="link" onClick={() => open('summary')}>
+              Run report · {seconds(scenario.duration)}
+            </button>
+          </footer>
+        </main>
+      )}
       {dialog && (
         <Modal
           close={close}
