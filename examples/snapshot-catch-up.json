@@ -6,6 +6,7 @@
   "size": 5,
   "duration": 9000,
   "compactAfter": 4,
+  "keepEntries": 2,
   "actions": [
     { "at": 800, "type": "write", "key": "region", "value": "west" },
     { "at": 1400, "type": "crash", "node": 4 },

@@ -26,7 +26,7 @@ function string(v: unknown, max: number, label: string) {
 /** Parse into fresh objects. Bound both the simulation and the rendered data. */
 export function validateScenario(input: unknown): Scenario {
   const doc = record(input, 'Scenario')
-  exact(doc, ['version', 'mode', 'name', 'duration', 'actions', 'size', 'seed', 'compactAfter'], 'Scenario')
+  exact(doc, ['version', 'mode', 'name', 'duration', 'actions', 'size', 'seed', 'compactAfter', 'keepEntries'], 'Scenario')
   if (doc.version !== 1) throw Error('Expected a version 1 scenario.')
   const { size, mode } = doc
   if (size !== 3 && size !== 5 && size !== 7) throw Error('Choose a cluster of 3, 5 or 7 nodes.')
@@ -36,6 +36,11 @@ export function validateScenario(input: unknown): Scenario {
   const name = string(doc.name, 80, 'Scenario name')
   const compactAfter = doc.compactAfter === undefined
     ? {} : { compactAfter: int(doc.compactAfter, 1, 100, 'Compaction threshold') }
+  const keepEntries = doc.keepEntries === undefined
+    ? {} : { keepEntries: int(doc.keepEntries, 0, 100, 'Entries to keep') }
+  if (doc.keepEntries !== undefined && doc.compactAfter === undefined) {
+    throw Error('Entries to keep needs a compaction threshold.')
+  }
   if (!Array.isArray(doc.actions) || doc.actions.length > 100) throw Error('Expected a list of up to 100 actions.')
   let prev = 0
   const actions = Array.from(doc.actions, (item, i): Action => {
@@ -77,5 +82,5 @@ export function validateScenario(input: unknown): Scenario {
         throw Error(label + ' has an unknown type.')
     }
   })
-  return { version: 1, name, seed, size, mode, duration, ...compactAfter, actions }
+  return { version: 1, name, seed, size, mode, duration, ...compactAfter, ...keepEntries, actions }
 }

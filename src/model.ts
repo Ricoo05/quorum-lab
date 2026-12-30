@@ -16,6 +16,8 @@ export interface Scenario {
   duration: number
   // Snapshot once this many committed entries pile up. Omit to keep whole logs.
   compactAfter?: number
+  // Leave this many recent committed entries out of each snapshot.
+  keepEntries?: number
   actions: Action[]
 }
 

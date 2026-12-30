@@ -256,9 +256,9 @@ export function Configure({ scenario, save }: { scenario: Scenario; save: (s: Sc
           <select
             value={s.compactAfter ?? 0}
             onChange={(e) => {
-              const { compactAfter: _, ...rest } = s
+              const { compactAfter: _, keepEntries, ...rest } = s
               const n = Number(e.target.value)
-              set(n ? { ...rest, compactAfter: n } : rest)
+              set(n ? { ...rest, compactAfter: n, keepEntries: keepEntries ?? 2 } : rest)
             }}
           >
             <option value={0}>Off, keep whole logs</option>
@@ -271,6 +271,19 @@ export function Configure({ scenario, save }: { scenario: Scenario; save: (s: Sc
               ))}
           </select>
         </label>
+        {s.compactAfter && (
+          <label>
+            Recent entries to keep
+            <input
+              required
+              type="number"
+              min={0}
+              max={100}
+              value={s.keepEntries ?? 0}
+              onChange={(e) => set({ ...s, keepEntries: Number(e.target.value) })}
+            />
+          </label>
+        )}
       </div>
       <label className="check">
         <input type="checkbox" checked={blank} onChange={(e) => setBlank(e.target.checked)} />
@@ -327,7 +340,8 @@ export function Guide() {
       <h3>Compact the log</h3>
       <p>
         <b>Snapshot catch-up</b> turns on log compaction. Servers replace old committed entries with a
-        snapshot. E crashes, misses entries the others discard, and receives the snapshot when it returns.
+        snapshot but keep the last few. E crashes, misses entries the others discard, and receives the
+        snapshot when it returns. A server that is only slightly behind just gets the entries.
       </p>
       <h3>Control time</h3>
       <p>

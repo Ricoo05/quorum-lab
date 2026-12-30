@@ -69,7 +69,7 @@ Invalid input exits with status 2. Add `--json` to any command for structured ou
 
 ## Write a scenario
 
-Start from a file in [examples](../examples). The parser accepts version 1 and requires a name of 1–80 characters, an integer seed of 1–2,147,483,647, size 3, 5 or 7, mode `raft` or `unsafe`, duration of 1,000–30,000 ms and up to 100 actions. The optional `compactAfter` (1–100) turns on [log compaction](protocol.md#log-compaction) once that many committed entries accumulate. The CLI accepts files up to 128 KiB.
+Start from a file in [examples](../examples). The parser accepts version 1 and requires a name of 1–80 characters, an integer seed of 1–2,147,483,647, size 3, 5 or 7, mode `raft` or `unsafe`, duration of 1,000–30,000 ms and up to 100 actions. The optional `compactAfter` (1–100) turns on [log compaction](protocol.md#log-compaction) once that many committed entries accumulate. With it, `keepEntries` (0–100, default 0) leaves that many recent entries out of each snapshot. The CLI accepts files up to 128 KiB.
 
 Each action has an integer `at` in milliseconds between zero and the duration, inclusive. List them in chronological order. At equal times, actions run in file order before packet deliveries and timers. Node IDs start at zero, so A is 0 and B is 1.
 

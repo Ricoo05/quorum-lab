@@ -53,10 +53,10 @@ function generate(seed: number): Scenario {
   return validateScenario({ version: 1, name: 'Stress ' + seed, size, seed, mode: 'raft', duration: at + 6000, actions })
 }
 
-// The same faults with thresholds from 1 to 6, so that lagging servers often
-// need entries which the leader has already discarded.
+// The same faults with every pairing of thresholds from 1 to 6 and 0 to 3 kept
+// entries, so lagging servers often need entries the leader has discarded.
 function compacting(seed: number): Scenario {
-  return validateScenario({ ...generate(seed), name: `Stress ${seed} compacted`, compactAfter: 1 + seed % 6 })
+  return validateScenario({ ...generate(seed), name: `Stress ${seed} compacted`, compactAfter: 1 + seed % 6, keepEntries: Math.floor(seed / 6) % 4 })
 }
 
 function run(count: number, firstSeed: number, compact: boolean) {

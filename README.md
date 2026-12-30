@@ -34,7 +34,7 @@ The conflict is the shared index. A later write at a different index could legit
 
 ## What happens when the log is thrown away
 
-Real servers cannot keep every entry forever. In [Snapshot catch-up](https://ricoo05.github.io/quorum-lab/#case=snapshot-catch-up&t=5300), four servers replace old entries with a snapshot while E is offline. When E returns, the entry it needs no longer exists, so the leader sends the snapshot instead. The [protocol guide](docs/protocol.md#log-compaction) explains each design choice and its cost.
+Real servers cannot keep every entry forever. In [Snapshot catch-up](https://ricoo05.github.io/quorum-lab/#case=snapshot-catch-up&t=5300), four servers replace old entries with a snapshot while E is offline. When E returns, the entry it needs no longer exists, so the leader sends the snapshot instead. Keeping even one recent entry spares servers that are only slightly behind. In a [measured workload](docs/protocol.md#keeping-recent-entries) with 5% packet loss, it cut snapshots sent from 4.26 to 0.01 per run. The [protocol guide](docs/protocol.md#log-compaction) explains each design choice and its cost.
 
 ## Build your own case
 
@@ -87,6 +87,6 @@ The implementation follows the elections and replication rules in [Ongaro and Ou
 
 The automated suite exercises all 81 distinct two-way partitions across the three supported cluster sizes, stale replies, voting, persistence, rollback protection, log compaction and independent checks on deliberately malformed histories. Browser tests run the distributable offline and compare its exported trace against the CLI engine.
 
-A local run of `node scripts/stress.ts 100000` audited **14,236,222 frames** across **91,954,807 simulated packets** for seeds 1 through 100,000. It then replayed the same faults with log compaction, auditing 15,387,436 more frames and 188,611 snapshot installs. No safety violations were observed. Every replica applied the final recovery probe in each of these runs. The [audit guide](docs/audit.md) covers the limits of this evidence and how to reproduce a particular seed. Passing a finite set of schedules cannot prove protocol correctness.
+A local run of `node scripts/stress.ts 100000` audited **14,236,222 frames** across **91,954,807 simulated packets** for seeds 1 through 100,000. It then replayed the same faults with log compaction, auditing 15,200,114 more frames and 126,887 snapshot installs. No safety violations were observed. Every replica applied the final recovery probe in each of these runs. The [audit guide](docs/audit.md) covers the limits of this evidence and how to reproduce a particular seed. Passing a finite set of schedules cannot prove protocol correctness.
 
 The offline HTML embeds third-party license notices for React, Lucide, Geist and JetBrains Mono.

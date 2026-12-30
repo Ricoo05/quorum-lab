@@ -12,6 +12,7 @@ export interface Cluster {
   monitor: Monitor
   quorum: number
   compactAfter: number
+  keepEntries: number
 }
 
 const heartbeat = 100
@@ -176,12 +177,20 @@ export class Replica {
     this.scheduleSnapshot()
   }
 
-  // Applied state is replaced, never mutated, so holding a reference is a free
-  // copy-on-write image. The server keeps serving while the snapshot is written.
+  // Stop short of the commit index, so a follower that is only a few entries
+  // behind can still be sent those entries. The current state is then too new
+  // for the snapshot. Rebuild the older one from committed, immutable entries.
   private scheduleSnapshot() {
-    const { commit, kv } = this.state
-    if (this.writing || commit - baseOf(this.state) < this.cluster.compactAfter) return
-    this.writing = { index: commit, term: termAt(this.state, commit)!, kv }
+    const { commit, snapshot } = this.state
+    const base = baseOf(this.state)
+    const index = commit - this.cluster.keepEntries
+    if (this.writing || index - base < this.cluster.compactAfter) return
+    const kv = { ...snapshot?.kv }
+    for (let i = base + 1; i <= index; i++) {
+      const entry = entryAt(this.state, i)!
+      if (entry.request) kv[entry.key] = entry.value
+    }
+    this.writing = { index, term: termAt(this.state, index)!, kv }
     this.snapshotAt = this.cluster.now + snapshotDelay
   }
 

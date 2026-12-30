@@ -40,21 +40,33 @@ The leader counts its own log and each peer's confirmed prefix once. It advances
 
 ## Log compaction
 
-Run `node scripts/cli.ts replay snapshot-catch-up`, or open **Snapshot catch-up** in the browser. E crashes at 1,400 ms with two entries. By 2,386 ms A has discarded entries 1 to 4. When E restarts at 5,200 ms, A cannot send entry 3, so it sends its snapshot. E installs it at 5,315 ms and receives the later entries normally.
+Run `node scripts/cli.ts replay snapshot-catch-up`, or open **Snapshot catch-up** in the browser. E crashes at 1,400 ms with two entries. At 3,371 ms A discards entries 1 to 4 and keeps the two most recent. When E restarts at 5,200 ms, A cannot send entry 3, so it sends its snapshot. E installs it at 5,315 ms and receives the later entries normally.
 
-A scenario opts in with `compactAfter`. Without it, servers keep whole logs. This follows Section 7 of the [Raft paper](https://raft.github.io/raft.pdf).
+A scenario opts in with `compactAfter`, and `keepEntries` sets how many recent entries stay. Without it, servers keep whole logs. This follows Section 7 of the [Raft paper](https://raft.github.io/raft.pdf).
 
 | Decision | Reason |
 | --- | --- |
 | Each server compacts on its own, and only committed entries. | Committed entries are final, so no coordination is needed. An uncommitted entry might still be replaced. |
 | A snapshot keeps the **index and term** of its last entry. | The next append names the entry before it. That entry may be the one just discarded, and log matching still has to check it. |
-| Writing takes 10 ms and captures the state from when it began. | A real server keeps serving during a snapshot. Applied state is replaced and never mutated, so holding a reference gives a copy-on-write image. Mixing newer values with the older index would corrupt the replica that installs it. |
+| A snapshot holds the state **as of its own index**, rebuilt from the previous snapshot and the entries up to that index. | The server's current state is newer. Pairing newer values with an older index would corrupt the replica that installs it. |
+| Writing takes 10 ms, while the server keeps serving. | Real snapshots are written in the background. Committed entries never change, so later writes cannot affect one in progress. |
 | A crash discards an unfinished snapshot. | The log is trimmed only after the snapshot is complete, so nothing is lost. |
 | The leader sends a snapshot when a follower's next entry is at or below its own snapshot index. | The entries are gone. Their result is all that is left to send. |
 | A follower keeps the entries after a snapshot if its entry at that index and term matches. Otherwise it drops its log. | A match proves the suffix has the same history. A conflicting suffix cannot have been committed. |
 | A follower ignores a snapshot at or below its commit index. | A delayed message must not undo applied writes. |
 
-**A cost worth noticing.** Servers compact right up to the commit index. A follower whose acknowledgement is still in flight can then need a whole snapshot when it lacked only a commit notice. In the example this happens to B at 6,914 ms. Production systems usually keep some trailing entries to avoid it. Snapshots here also travel as one message, without chunks.
+### Keeping recent entries
+
+Compacting right up to the commit index has a cost. A follower whose acknowledgement is still in flight may lack only the newest entry or a commit notice, yet the leader can no longer send either and must send everything. `keepEntries` leaves the most recent committed entries in the log. To see the difference, set **Recent entries to keep** to 0 in the example. B, which was never offline, then installs a whole snapshot at 6,914 ms.
+
+`node scripts/retention.ts` measures this in clusters where nothing crashes, so every snapshot sent is avoidable.
+
+| Snapshots sent per run | Keep 0 | Keep 1 | Keep 2 | Keep 4 |
+| --- | --- | --- | --- | --- |
+| No packet loss | 0.45 | 0.00 | 0.00 | 0.00 |
+| 5% packet loss | 4.26 | 0.01 | 0.01 | 0.00 |
+
+The price is a longer log on every server. These numbers depend on this workload of one write every 150 ms. Faster writes or slower links would need more entries. Snapshots here also travel as one message, without chunks.
 
 ## Model boundaries
 

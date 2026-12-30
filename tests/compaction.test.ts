@@ -18,9 +18,10 @@ const two = put(1, 2, 'b')
 const three = put(2, 3, 'c')
 
 // Drive server A directly with hand-ordered RPCs.
-function fixture(compactAfter = Infinity) {
+function fixture(compactAfter = Infinity, keepEntries = 0) {
   const cluster: Cluster = {
-    events: [], now: 100, quorum: 2, compactAfter, replicas: [], network: new Network(45), monitor: new Monitor([]),
+    events: [], now: 100, quorum: 2, compactAfter, keepEntries, replicas: [],
+    network: new Network(45), monitor: new Monitor([]),
   }
   cluster.replicas = [0, 1, 2].map(id => new Replica(cluster, id, 45))
   const server = cluster.replicas[0]
@@ -45,16 +46,18 @@ test('a returning server receives a snapshot once the entries it needs are gone'
   assert.ok(lastIndex(before[4]) < baseOf(before[0]), 'the leader no longer holds the next entry')
   for (const p of trace.frames.at(-1)!.peers) {
     assert.deepEqual(p.kv, { region: 'south', capacity: '96', traffic: '100%' })
-    assert.ok(p.log.length < catchup.compactAfter!)
+    assert.ok(p.log.length < catchup.compactAfter! + catchup.keepEntries!)
   }
 })
 
 test('compaction changes storage, not results', () => {
-  const { compactAfter: _, ...whole } = catchup
+  const { compactAfter: _, keepEntries: __, ...whole } = catchup
   const final = (s: typeof catchup) => simulate(s).frames.at(-1)!.peers.map(p => [p.commit, p.kv])
   const expected = final(whole)
   assert.ok(simulate(whole).frames.every(f => f.peers.every(p => !p.snapshot)))
-  for (const threshold of [1, 2, 3, 7, 100]) assert.deepEqual(final({ ...whole, compactAfter: threshold }), expected)
+  for (const compactAfter of [1, 2, 3, 7, 100]) {
+    for (const keepEntries of [0, 1, 5]) assert.deepEqual(final({ ...whole, compactAfter, keepEntries }), expected)
+  }
 })
 
 test('a snapshot keeps the state from when it began, while newer writes continue', () => {
@@ -150,4 +153,36 @@ test('the threshold is optional, bounded and preserved', () => {
   for (const compactAfter of [0, 101, 1.5, '4', null]) {
     assert.throws(() => validateScenario({ ...catchup, compactAfter }), /Compaction threshold/)
   }
+})
+
+test('a snapshot that keeps recent entries holds the older state, not the current one', () => {
+  const { cluster, server, receive } = fixture(1, 2)
+  receive(1, 2, append(0, 0, [one, two], 2))
+  assert.equal(server.snapshotAt, Infinity, 'two entries are kept, so nothing is due yet')
+  receive(1, 2, append(2, 1, [three], 3))
+  cluster.now = server.snapshotAt
+  server.compact()
+  assert.deepEqual(server.state.snapshot, { index: 1, term: 1, kv: { zone: 'a' } })
+  assert.deepEqual(server.state.log, [two, three])
+  assert.equal(server.state.kv.zone, 'c')
+  // The next snapshot builds on the previous one.
+  receive(1, 2, append(3, 2, [put(2, 4, 'd')], 4))
+  cluster.now = server.snapshotAt
+  server.compact()
+  assert.deepEqual(server.state.snapshot, { index: 2, term: 1, kv: { zone: 'b' } })
+})
+
+test('keeping recent entries spares a server that is only slightly behind', () => {
+  const installs = (keepEntries: number) =>
+    simulate({ ...catchup, keepEntries }).events.filter(e => e.kind === 'install').map(e => e.node)
+  assert.deepEqual(installs(0), [4, 1], 'B lacked one acknowledgement and still got a whole snapshot')
+  assert.deepEqual(installs(2), [4], 'E really needs the discarded entries')
+})
+
+test('entries to keep are bounded and need a threshold', () => {
+  assert.equal(validateScenario(catchup).keepEntries, 2)
+  for (const keepEntries of [-1, 101, 0.5, null]) {
+    assert.throws(() => validateScenario({ ...catchup, keepEntries }), /Entries to keep/)
+  }
+  assert.throws(() => validateScenario({ ...scenarios[0], keepEntries: 2 }), /needs a compaction threshold/)
 })

@@ -20,7 +20,7 @@ const entry: Entry = { term: 1, request: 1, key: 'region', value: 'west' }
 function fixture(size = 3, compactAfter = Infinity) {
   const events: LabEvent[] = []
   const cluster: Cluster = {
-    events, now: 100, quorum: Math.ceil(size / 2), compactAfter, replicas: [],
+    events, now: 100, quorum: Math.ceil(size / 2), compactAfter, keepEntries: 0, replicas: [],
     network: new Network(45), monitor: new Monitor(events),
   }
   cluster.replicas = Array.from({ length: size }, (_, i) => new Replica(cluster, i, 45))
