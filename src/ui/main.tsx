@@ -56,7 +56,8 @@ const dialogNames = {
 type Dialog = keyof typeof dialogNames
 type Checkpoint = { scenario: Scenario; time: number }
 const conflicting = scenarios[4]
-const initial: View & { error: string } = { scenario: scenarios[0], time: 1495, compare: false, error: '' }
+const defaultView: View = { scenario: scenarios[0], time: 1495, compare: false }
+const initial = { ...defaultView, error: '' }
 try {
   Object.assign(initial, readLink(location.hash))
 } catch (e) {
@@ -90,6 +91,7 @@ function App() {
   const [past, setPast] = useState<Checkpoint[]>([])
   const [future, setFuture] = useState<Checkpoint[]>([])
   const file = useRef<HTMLInputElement>(null)
+  const unlinkedView = useRef<View>(defaultView)
   const runs = useMemo(
     () => ({
       raft: run({ ...scenario, mode: 'raft' }),
@@ -229,10 +231,13 @@ function App() {
   }, [copied])
 
   useEffect(() => {
-    // Following a shared link in an open tab only changes the fragment.
-    function follow() {
+    function follow(event: HashChangeEvent) {
+      // The bare URL carries no replay data. Remember the local run before
+      // leaving it, even if several shared links are visited before Back.
+      if (!new URL(event.oldURL).hash) unlinkedView.current = { scenario, time, compare }
       try {
-        const view = readLink(location.hash)
+        const hash = new URL(event.newURL).hash
+        const view = hash ? readLink(hash) : unlinkedView.current
         if (!view) return
         load(view.scenario, view.time)
         setCompare(view.compare)
