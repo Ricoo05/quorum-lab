@@ -4,9 +4,9 @@
 
 **What happens when two servers both think they’re the leader?** Split a Raft cluster, send writes to both sides, and rewind to the exact millisecond their logs diverge. Then lower the quorum by one and see whether both sides can commit.
 
-**[Download the offline app](https://github.com/Ricoo05/quorum-lab/raw/refs/heads/main/offline/Quorum-Lab.html)** · [Protocol](docs/protocol.md) · [Experiments and CLI](docs/experiments.md) · [Safety checks](docs/audit.md)
+**[Open the live demo](https://ricoo05.github.io/quorum-lab/)** · [Jump to the conflict](https://ricoo05.github.io/quorum-lab/#case=conflicting-commits&t=3000&view=compare) · [Offline app](https://github.com/Ricoo05/quorum-lab/raw/refs/heads/main/offline/Quorum-Lab.html) · [Protocol](docs/protocol.md) · [Experiments and CLI](docs/experiments.md) · [Safety checks](docs/audit.md)
 
-Save the HTML file and open it in your browser. The simulator, examples, icons and fonts are inside. It requires no server, account or network access. You can also open `offline/Quorum-Lab.html` from a checkout.
+The demo runs entirely in your browser, with no account or install. To use it offline, save the HTML file and open it. The simulator, examples, icons and fonts are inside. You can also open `offline/Quorum-Lab.html` from a checkout.
 
 ![Quorum Lab showing server A replicating two writes across five nodes, a timeline and the event log](docs/simulator.png)
 
@@ -36,7 +36,7 @@ The conflict is the shared index. A later write at a different index could legit
 
 Use **Scenario settings** to set a seed, pick 3, 5 or 7 nodes, and edit or clear the schedule. **Inject fault** can isolate a group, crash or restart servers, change latency and packet loss, or heal a partition. **Write data** can target an individual node. Editing at the playhead preserves later scheduled actions. Undo and redo retain up to 30 edits in the open tab.
 
-**Export** saves the input program as JSON. **Import** replays it in the same build. **Run report** exports the measured results or the full trace, including node snapshots and packets. Export before reloading the app to keep your changes.
+**Export** saves the input program as JSON. **Import** replays it in the same build. **Run report** exports the measured results or the full trace, including node snapshots and packets. **Share** copies a link that reopens the current run, including your edits, at the same millisecond. The run travels in the part of the link after `#`, which browsers do not send to the server. Share or export before reloading the app to keep your changes.
 
 ### Run from a terminal
 
@@ -64,6 +64,8 @@ npm start
 ```
 
 Open [127.0.0.1:4173](http://127.0.0.1:4173). The development server rebuilds on refresh. `npm run build` writes a self-contained `dist/index.html`. To test other engines, install them with `npx playwright install webkit firefox` and set `TEST_ENGINE` to `webkit` or `firefox` when running the browser suite.
+
+Each push to `main` runs the full suite. If it passes, the [workflow](.github/workflows/verify.yml) publishes the verified offline build to the `gh-pages` branch, which serves the live demo. After changing the app, run `npm run build` and copy `dist/index.html` to `offline/Quorum-Lab.html`, since CI requires the two to match.
 
 ## How it works
 

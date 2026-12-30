@@ -38,7 +38,7 @@ const download = async (page, name) => {
 }
 
 // Each test opens the actual distributable from disk in a fresh offline profile.
-async function open(t, mobile = false) {
+async function open(t, mobile = false, hash = '') {
   const context = await browser.newContext({
     offline: true,
     acceptDownloads: true,
@@ -55,7 +55,7 @@ async function open(t, mobile = false) {
     if (message.type() === 'error') errors.push(message.text())
   })
   page.on('request', (request) => {
-    if (request.url() !== url && !['data:', 'blob:'].includes(new URL(request.url()).protocol)) {
+    if (request.url().split('#')[0] !== url && !['data:', 'blob:'].includes(new URL(request.url()).protocol)) {
       external.push(request.url())
     }
   })
@@ -64,8 +64,8 @@ async function open(t, mobile = false) {
     assert.deepEqual(errors, [], 'Uncaught browser or console errors')
     assert.deepEqual(external, [], 'The offline build requested an external resource')
   })
-  await page.goto(url)
-  await button(page, 'Choose scenario, Leader isolation').waitFor()
+  await page.goto(url + hash)
+  await button(page, /^Choose scenario,/).waitFor()
   await page.evaluate(() => document.fonts.ready)
   return page
 }
@@ -380,4 +380,85 @@ test('an invalid partition and an invalid cluster resize preserve the original s
   assert.match(await form.getByRole('alert').innerText(), /one node on each side/)
   await page.keyboard.press('Escape')
   assert.deepEqual(await download(page, 'Export scenario'), original)
+})
+
+// Capture the link instead of relying on clipboard permissions, which vary by engine.
+const share = async (page) => {
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text) => void (window.sharedLink = text) },
+    })
+  })
+  await click(page, 'Copy link to this moment')
+  await button(page, 'Link copied').waitFor()
+  return page.evaluate(() => window.sharedLink)
+}
+
+test('a shared link restores a built-in case, its time and the comparison view', async (t) => {
+  const page = await open(t)
+  await click(page, 'See two leaders commit different values')
+  assert.equal(await now(page), 3000)
+  assert.ok(await page.getByText(/committed west and .* committed east/).isVisible())
+  const link = await share(page)
+  assert.equal(link, 'https://ricoo05.github.io/quorum-lab/#case=conflicting-commits&t=3000&view=compare')
+  const other = await open(t, false, new URL(link).hash)
+  assert.ok(await button(other, 'Choose scenario, Conflicting commits').isVisible())
+  assert.equal(await now(other), 3000)
+  assert.ok(await other.getByText(/committed west and .* committed east/).isVisible())
+})
+
+test('a shared link carries edits, survives non-ASCII text and opens in an existing tab', async (t) => {
+  const page = await open(t)
+  await click(page, 'Write data')
+  await dialog(page).getByLabel('Value').fill('मुंबई <b>+/=</b>')
+  await click(dialog(page), 'Submit write')
+  const original = await download(page, 'Export scenario')
+  const at = await now(page)
+  const { hash } = new URL(await share(page))
+  assert.match(hash, /^#run=[\w-]+&t=\d+$/)
+  const other = await open(t, true)
+  await other.evaluate((value) => void (location.hash = value), hash)
+  await other.waitForFunction((value) => document.querySelector('input[type=range]').value === value, String(at))
+  assert.deepEqual(await download(other, 'Export scenario'), original)
+  await click(other, 'Undo edit')
+  assert.notDeepEqual(await download(other, 'Export scenario'), original)
+})
+
+test('damaged links explain themselves and leave a working simulator', async (t) => {
+  for (const [hash, message] of [
+    ['#run=abc', /incomplete or damaged/],
+    ['#run=' + Buffer.from('{"version":1,"size":4}').toString('base64url'), /incomplete or damaged/],
+    ['#case=missing', /does not exist/],
+  ]) {
+    const page = await open(t, false, hash)
+    assert.match(await page.getByRole('alert').innerText(), message)
+    assert.ok(await button(page, 'Choose scenario, Leader isolation').isVisible())
+    await click(page, 'Next event')
+    assert.equal(await now(page), 3000)
+  }
+  const page = await open(t, false, '#case=leader-crash&t=99999999')
+  assert.equal(await now(page), Number(await timeline(page).getAttribute('max')))
+})
+
+test('playback does not skip ahead after the tab was hidden', async (t) => {
+  const page = await open(t)
+  await click(page, 'Restart playback')
+  // Hold animation frames, as a browser does for a hidden tab.
+  await page.evaluate(() => {
+    const raf = window.requestAnimationFrame.bind(window)
+    let held
+    window.hold = true
+    window.requestAnimationFrame = (f) => raf((at) => (window.hold ? (held = f) : f(at)))
+    window.release = () => {
+      window.hold = false
+      raf(held)
+    }
+  })
+  await click(page, 'Play')
+  await page.waitForTimeout(2500)
+  await page.evaluate(() => window.release())
+  await page.waitForFunction(() => document.querySelector('input[type=range]').valueAsNumber > 0)
+  await click(page, 'Pause')
+  assert.ok((await now(page)) < 1500)
 })

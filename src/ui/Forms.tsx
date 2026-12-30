@@ -311,8 +311,8 @@ export function Guide() {
         Settings.
       </p>
       <p>
-        Export a scenario to keep it. Your changes live in this tab until you close or reload it. This
-        teaching model runs entirely in memory.
+        Share copies a link to the exact moment on screen, including your edits. Export saves the scenario as
+        a file. Otherwise your changes live in this tab until you close or reload it.
       </p>
     </div>
   )

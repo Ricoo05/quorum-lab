@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
+  ArrowRight,
   BookOpen,
   Check,
   ChevronDown,
@@ -8,6 +9,7 @@ import {
   FilePenLine,
   FlaskConical,
   GitCompareArrows,
+  Link2,
   Network,
   Redo2,
   RotateCcw,
@@ -24,6 +26,7 @@ import { scenarios } from '../lab/scenarios.ts'
 import { frameAt } from '../lab/report.ts'
 import { ComparePanel, Finder, run, Summary } from './Analysis.tsx'
 import { letter, save, seconds } from './format.ts'
+import { readLink, shareLink, type View } from './link.ts'
 import { Configure, Editor, Guide, Modal } from './Forms.tsx'
 import { Events, Inspector, Replication } from './Logs.tsx'
 import { Packets } from './Packets.tsx'
@@ -51,7 +54,13 @@ const dialogNames = {
 }
 type Dialog = keyof typeof dialogNames
 type Checkpoint = { scenario: Scenario; time: number }
-const initial: Checkpoint = { scenario: scenarios[0], time: 1495 }
+const conflicting = scenarios[4]
+const initial: View & { error: string } = { scenario: scenarios[0], time: 1495, compare: false, error: '' }
+try {
+  Object.assign(initial, readLink(location.hash))
+} catch (e) {
+  initial.error = (e as Error).message
+}
 
 function Brand() {
   return (
@@ -74,8 +83,9 @@ function App() {
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [selection, select] = useState<{ node: number; mode: Mode }>({ node: 0, mode: 'raft' })
   const [target, setTarget] = useState<number>()
-  const [compare, setCompare] = useState(false)
-  const [error, setError] = useState('')
+  const [compare, setCompare] = useState(initial.compare)
+  const [error, setError] = useState(initial.error)
+  const [copied, setCopied] = useState(false)
   const [past, setPast] = useState<Checkpoint[]>([])
   const [future, setFuture] = useState<Checkpoint[]>([])
   const file = useRef<HTMLInputElement>(null)
@@ -168,6 +178,21 @@ function App() {
     setFuture(future.slice(0, -1))
     display(future.at(-1)!)
   }
+  function showConflict() {
+    load(conflicting, 3000)
+    setCompare(true)
+  }
+  async function share() {
+    const link = shareLink({ scenario, time, compare }, location.href)
+    setPlaying(false)
+    try {
+      await navigator.clipboard.writeText(link)
+      setCopied(true)
+    } catch {
+      // Clipboard access can be denied. Leave the link somewhere it can be copied by hand.
+      window.prompt('Copy this link', link)
+    }
+  }
   async function read(input: File) {
     try {
       if (input.size > 128 * 1024) throw Error('Scenario file exceeds 128 KiB.')
@@ -183,7 +208,9 @@ function App() {
       last = performance.now(),
       id = 0
     function tick(now: number) {
-      cursor = Math.min(scenario.duration, cursor + Math.max(now - last, 0) * speed)
+      // Browsers stop animation frames in hidden tabs. Resume where the viewer left off.
+      const elapsed = Math.min(Math.max(now - last, 0), 100)
+      cursor = Math.min(scenario.duration, cursor + elapsed * speed)
       last = now
       setTime(Math.floor(cursor))
       if (cursor >= scenario.duration) setPlaying(false)
@@ -193,6 +220,28 @@ function App() {
     return () => cancelAnimationFrame(id)
     // Time advances inside the loop. Re-anchor only on play, speed or schedule changes.
   }, [playing, speed, scenario])
+
+  useEffect(() => {
+    if (!copied) return
+    const id = setTimeout(() => setCopied(false), 2000)
+    return () => clearTimeout(id)
+  }, [copied])
+
+  useEffect(() => {
+    // Following a shared link in an open tab only changes the fragment.
+    function follow() {
+      try {
+        const view = readLink(location.hash)
+        if (!view) return
+        load(view.scenario, view.time)
+        setCompare(view.compare)
+      } catch (e) {
+        setError((e as Error).message)
+      }
+    }
+    window.addEventListener('hashchange', follow)
+    return () => window.removeEventListener('hashchange', follow)
+  })
 
   useEffect(() => {
     function key(e: KeyboardEvent) {
@@ -284,6 +333,15 @@ function App() {
               <span>Import</span>
             </button>
             <button
+              className="link"
+              aria-label={copied ? 'Link copied' : 'Copy link to this moment'}
+              title="Copy link to this moment"
+              onClick={() => void share()}
+            >
+              {copied ? <Check /> : <Link2 />}
+              <span aria-live="polite">{copied ? 'Copied' : 'Share'}</span>
+            </button>
+            <button
               className="btn"
               aria-label="Export scenario"
               title="Export scenario"
@@ -309,6 +367,12 @@ function App() {
               {scenario.mode === 'unsafe' && !compare && <span className="badge red">Unsafe minority</span>}
             </div>
             <p>{description}</p>
+            {preset === 0 && !compare && (
+              <button className="lead" onClick={showConflict}>
+                See two leaders commit different values
+                <ArrowRight size={14} />
+              </button>
+            )}
           </div>
           <div className="toolbar">
             <div className="history">
