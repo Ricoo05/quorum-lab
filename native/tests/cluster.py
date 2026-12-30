@@ -80,10 +80,13 @@ class Cluster:
 
     def start(self, nodes):
         for node in nodes:
-            require(node not in self.live, "Node is already running")
-            args = [self.binary, str(node), str(self.base), self.data]
-            self.live[node] = subprocess.Popen(args, stdout=subprocess.DEVNULL)
+            self.spawn(node)
         return self.settle()
+
+    def spawn(self, node):
+        require(node not in self.live, "Node is already running")
+        args = [self.binary, str(node), str(self.base), self.data]
+        self.live[node] = subprocess.Popen(args, stdout=subprocess.DEVNULL)
 
     def kill(self, nodes):
         # Signal the whole subset before reaping any child.

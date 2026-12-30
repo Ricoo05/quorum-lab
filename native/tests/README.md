@@ -88,3 +88,26 @@ partitions, and it cannot prove correctness for every possible interleaving.
 `python3 tests/history.py target/release/quorum-node --rounds 150` runs four clients per key. Each makes three calls mixing reads, unconditional puts and conditional puts. A final read follows recovery. Every seventh round kills the shard leader. Clients contact surviving gateways and resolve transient replies within the same logical invocation. Seeds select keys, client routing and delays. Thread scheduling and elections vary.
 
 For each key, the checker searches all legal next operations with memoization until it finds a sequential explanation or exhausts the choices. A response that precedes another invocation forces their order. The checker compares the status, complete value and version, allowing gaps in log positions. Self-tests require rejection of stale reads, invented values and two winners of a create-only race. This covers completed single-key calls with unique write IDs. The main harness tests duplicate receipts separately. Neither test proves linearizability for unbounded histories.
+
+## Gray failures and partitions
+
+```sh
+python3 tests/gray.py target/release/quorum-node --rounds 20
+sudo python3 tests/partition.py target/release/quorum-node --rounds 15
+```
+
+`gray.py` pauses processes with SIGSTOP. With each node frozen in turn, every
+live gateway must write to every shard on its first request. A flood for two
+shards without a majority must leave the other three writable, and must never be
+answered `invalid`. Woken leaders are read through immediately. The final check
+runs five clients against one key while nodes are randomly killed and frozen,
+then looks for a valid sequential order.
+
+`partition.py` needs Linux, root and iptables. It adds a `QUORUM_LAB` chain that
+drops UDP packets between chosen replicas, in both directions or only one, and
+removes the chain at the end. It fails if a cut matched no packets. Clients and
+gateways use TCP and stay connected, so an old leader remains reachable. The
+same random histories then run with 5–40% loss and one broken link direction.
+
+The seed fixes each client's schedule. Process scheduling and random packet loss
+still vary between runs, so a failure may need several attempts to reproduce.

@@ -60,6 +60,8 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 python3 tests/catchup.py target/release/quorum-node
 python3 tests/history.py target/release/quorum-node --rounds 150
+python3 tests/gray.py target/release/quorum-node
+sudo python3 tests/partition.py target/release/quorum-node  # Linux with iptables
 python3 tests/cluster.py --binary target/release/quorum-node --full --output target/report.json
 ```
 

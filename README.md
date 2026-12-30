@@ -39,6 +39,8 @@ The driver creates a temporary cluster, kills an elected leader, retries a reser
 - All **15 single and paired process outages** matched the expected quorum on all five shards. The test verified 886 tracked keys on all three replicas after a full restart.
 - One of eight competing conditional writes succeeded. Retrying earlier requests preserved both successes and conflicts.
 - A separate history checker found valid sequential explanations for 150 concurrent histories covering 1,950 logical operations and 22 leader kills.
+- Freezing nodes instead of killing them exposed two gateway bugs that every kill test had missed. [Both are fixed](docs/system-design.md#gray-failures) and have regression tests.
+- Cutting and degrading real Raft links produced no stale read or lost write in 60 further histories with up to 40% packet loss.
 - In [one short run](native/evidence.json) on one host, eight clients issued 800 writes at 3,199 writes/s with 3.54 ms p95 latency. [See the measurement limits](docs/system-design.md#capacity-and-tradeoffs).
 
 The native cluster trusts local processes, uses fixed membership and retains its log and receipts. The simulator below supports additional experiments, including snapshot transfer and deliberately incorrect voting rules.
@@ -79,7 +81,7 @@ Real servers cannot keep every entry forever. In [Snapshot catch-up](https://ric
 
 ## Build your own case
 
-Use **Scenario settings** to set a seed, pick 3, 5 or 7 nodes, and turn on log compaction, and edit or clear the schedule. **Inject fault** can isolate a group, crash or restart servers, change latency and packet loss, or heal a partition. **Write data** can target an individual node. Editing at the playhead preserves later scheduled actions. Undo and redo retain up to 30 edits in the open tab.
+Use **Scenario settings** to set a seed, pick 3, 5 or 7 nodes, turn on log compaction, and edit or clear the schedule. **Inject fault** can isolate a group, crash or restart servers, change latency and packet loss, or heal a partition. **Write data** can target an individual node. Editing at the playhead preserves later scheduled actions. Undo and redo retain up to 30 edits in the open tab.
 
 **Export** saves the input program as JSON. **Import** replays it in the same build. **Run report** exports the measured results or the full trace, including node snapshots and packets. **Share** copies a link that reopens the current run, including your edits, at the same millisecond. The run travels in the part of the link after `#`, which browsers do not send to the server. Share or export before reloading the app to keep your changes.
 

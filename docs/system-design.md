@@ -20,7 +20,7 @@ flowchart TD
     G -->|Version and value| C
 ```
 
-The [router](../native/src/gateway.rs) hashes the UTF-8 key with unsigned 32-bit FNV-1a modulo five. For example, `order/1842` maps to S2. A cached leader is a routing hint. Only the group's elected leader can propose an operation. A forwarded call terminates on the receiving node, preventing a redirect loop. The original gateway tries at most three distinct replicas.
+The [router](../native/src/gateway.rs) hashes the UTF-8 key with unsigned 32-bit FNV-1a modulo five. For example, `order/1842` maps to S2. A cached leader is a routing hint. Only the group's elected leader can propose an operation. A forwarded call terminates on the receiving node, preventing a redirect loop. The original gateway tries the three replicas in turn, and returns at most once to a leader that was only slow.
 
 | Shard | Voters | If N1 and N2 fail |
 | --- | --- | --- |
@@ -51,15 +51,28 @@ Each [replica thread](../native/src/replica.rs) owns a TiKV raft-rs RawNode, a U
 | Applied, response lost | Retry the same key, ID, value and condition. The stored receipt returns the original outcome. |
 | Same ID with a changed payload | Reject with `id_reuse`. This also prevents a different condition from overwriting the original receipt. |
 
-SQLite uses WAL, synchronous FULL and exclusive ownership. Storage errors stop the process. Each file records its voter and group identity. Reopening an existing file as another voter fails. Losing a disk or restoring an inconsistent mix of files is outside the fault model.
+SQLite uses WAL, synchronous FULL and exclusive ownership. The tests stop processes, not machines. Surviving a power cut also depends on the drive honoring fsync. On macOS SQLite needs `PRAGMA fullfsync` to flush the drive's own cache, and this project does not set it, so the recorded Mac benchmark excludes that cost. Storage errors stop the process. Each file records its voter and group identity. Reopening an existing file as another voter fails. Losing a disk or restoring an inconsistent mix of files is outside the fault model.
 
 ## Bounded work and backpressure
 
-Each node has separate TCP listeners for public and forwarded work. Each has 12 workers and 32 queue slots. The separate pools allow a remote request to make progress while public workers wait for forwarding. A group mailbox accepts 64 pending jobs and its proposal table caps outstanding replies at 128. A turn handles at most 64 incoming datagrams and 16 client jobs before flushing. The uncommitted proposal budget is 1 MiB per group.
+Each node has separate TCP listeners for public and forwarded work. Each has 24 workers and 32 queue slots, and one shard may occupy at most 8 workers. The separate pools allow a remote request to make progress while public workers wait for forwarding. A group mailbox accepts 64 pending jobs and its proposal table caps outstanding replies at 128. A turn handles at most 64 incoming datagrams and 16 client jobs before flushing. The uncommitted proposal budget is 1 MiB per group.
 
-The local request budget is 1.25 seconds from acceptance. Forwarded workers have their own budgets. A client timeout cannot cancel a replicated command. Peers use 25 ms ticks, a three-tick heartbeat and a randomized election timeout based on 20 ticks. A delayed disk write or scheduler pause can delay both. The UDP batch target is 6 KiB. Single entries may exceed the target. The public frame limit and canonical command bound keep these below the tested host's 9 KiB datagram limit.
+The local request budget is 1.25 seconds from acceptance. Forwarded workers have their own budgets. A request that expires in the queue returns `unavailable`. A client timeout cannot cancel a replicated command. Peers use 25 ms ticks, a three-tick heartbeat and a randomized election timeout based on 20 ticks. A delayed disk write or scheduler pause can delay both. The UDP batch target is 6 KiB. Single entries may exceed the target. The public frame limit and canonical command bound keep these below the tested host's 9 KiB datagram limit.
 
 For a base port B, public TCP listens at B + node, forwarded TCP at B + 10 + node, and Raft UDP at B + 100 + 10 × node + shard. All bind only to 127.0.0.1. A source address check rejects unexpected UDP peers. This assumes trusted local processes.
+
+## Gray failures
+
+A killed process closes its ports, so callers fail over at once. A frozen one still accepts connections and never answers. An early version passed every kill test and still broke in two ways when a node was paused with SIGSTOP.
+
+| What broke | Cause | Fix |
+| --- | --- | --- |
+| Two gateways failed every request to a shard that still had two healthy replicas. | The gateway spent its whole 1.25 s on the first voter. When that voter was frozen, it never reached the others, and each retry began the same way. | Divide the remaining time among the untried replicas. The first request took 425 ms in a local run and later ones about 3 ms, because the gateway remembers which replica answered. |
+| Under load, valid requests came back as `invalid`, and healthy shards stalled. | Requests for the broken shard held every worker. Others expired in the queue, and the expired read was reported as a malformed frame. | Cap each shard at a third of the workers. Two failed nodes block at most two shards, so a third stays free. Report expiry as `unavailable`, which tells the client to retry. |
+
+Dividing the time has a cost. A leader that is slow but alive can receive the same command twice. The write ID makes the second copy harmless, but it still takes a log entry.
+
+A partition is the other quiet failure. The old leader keeps its clients and loses its followers. Because every `get` goes through the log, it cannot answer alone. [The partition test](../native/tests/partition.py) drops real Raft packets to check this, including cuts in only one direction. A build altered to serve reads from the leader's local state fails that test.
 
 ## Capacity and tradeoffs
 
@@ -83,4 +96,4 @@ Query `{"op":"metrics"}` through more than one node. Samples are local, counters
 | Commit advances faster than applied | Inspect commit minus applied and storage latency. | Stop new load. Investigate disk pressure before restarting with the same files. |
 | Uncertain result after disconnect | Check the original operation ID and condition. | Resubmit the exact write. A fresh ID can perform a second update. |
 
-The process tests exercise crash and restart with intact local files. All 886 tracked keys were checked against each of their three replicas after a complete restart. A separate bounded history run checked 150 single-key histories, 1,950 logical calls and 22 leader kills. Passing these tests gives finite evidence. Independent host failures, real network partitions in the native transport, sustained load, secure remote access and operational failover across zones remain untested.
+The process tests exercise crash and restart with intact local files. All 886 tracked keys were checked against each of their three replicas after a complete restart. A separate bounded history run checked 150 single-key histories, 1,950 logical calls and 22 leader kills. A longer local run added 360 histories with 11,160 calls, 826 kills and 833 freezes. Sixty of them also ran with 5–40% packet loss and a link cut in one direction. Passing these tests gives finite evidence. Independent host failures, partitions of client and forwarding traffic, power loss, sustained load, secure remote access and operational failover across zones remain untested.

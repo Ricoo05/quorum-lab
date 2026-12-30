@@ -5,11 +5,16 @@ use replica::{Handle, Job};
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{
-    atomic::{AtomicU64, Ordering::Relaxed},
+    atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed},
     mpsc, Arc, Mutex,
 };
 use std::thread;
 use std::time::Instant;
+
+const WORKERS: usize = 24;
+// Two failed nodes can block at most two shards. Capping each shard at a third
+// of the workers always leaves a third for the shards that still have a quorum.
+const PER_SHARD: usize = WORKERS / 3;
 
 // Require explicit values, including for an intentional write of "".
 // Peers send the canonical Command already produced at public ingress.
@@ -78,11 +83,33 @@ struct Counters {
     unavailable: AtomicU64,
     invalid: AtomicU64,
 }
+type InFlight = [AtomicUsize; SHARDS];
+
+/// Holds one of a shard's worker slots until the request finishes.
+struct Slot<'a>(&'a AtomicUsize);
+
+impl<'a> Slot<'a> {
+    fn take(count: &'a AtomicUsize) -> Option<Self> {
+        // Counted from here on. A slot over the limit gives its count back on drop.
+        let before = count.fetch_add(1, Relaxed);
+        let slot = Self(count);
+        (before < PER_SHARD).then_some(slot)
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Relaxed);
+    }
+}
+
 struct Router {
     node: u64,
     base: u16,
     groups: Vec<Option<Handle>>,
     leaders: [AtomicU64; SHARDS],
+    public: InFlight,
+    forwarded: InFlight,
     counts: Counters,
 }
 
@@ -90,7 +117,12 @@ fn read_line(socket: &mut TcpStream, until: Instant, limit: usize) -> io::Result
     let mut data = Vec::new();
     let mut buf = [0; 2048];
     while data.len() < limit {
-        socket.set_read_timeout(Some(until.saturating_duration_since(Instant::now())))?;
+        // A request can expire in the queue. That says nothing about its format.
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        socket.set_read_timeout(Some(left))?;
         let n = socket.read(&mut buf)?;
         if n == 0 {
             break;
@@ -159,6 +191,14 @@ impl Router {
                 "invalid":c.invalid.load(Relaxed)}});
         }
         let shard = shard_for(&cmd.key);
+        let budget = if direct {
+            &self.forwarded
+        } else {
+            &self.public
+        };
+        let Some(_slot) = Slot::take(&budget[shard]) else {
+            return status("busy");
+        };
         if direct || cmd.op == "peek" {
             return self.local(shard, &cmd, until);
         }
@@ -166,7 +206,12 @@ impl Router {
         let mut hint = cache.load(Relaxed);
         let mut targets = members(shard);
         let mut busy = false;
+        let mut slow = None;
         while !targets.is_empty() && Instant::now() < until {
+            // A frozen process accepts connections and never answers. Share the
+            // remaining time so that it cannot use up the healthy replicas' turn.
+            let started = Instant::now();
+            let turn = started + until.duration_since(started) / targets.len() as u32;
             let i = targets
                 .iter()
                 .position(|&n| n == hint)
@@ -174,20 +219,26 @@ impl Router {
                 .unwrap_or(0);
             let node = targets.remove(i);
             let answer = if node == self.node {
-                self.local(shard, &cmd, until)
+                self.local(shard, &cmd, turn)
             } else {
-                let Ok(v) = self.remote(node, &cmd, until) else {
-                    continue;
-                };
-                v
+                self.remote(node, &cmd, turn)
+                    .unwrap_or_else(|_| status("unavailable"))
             };
             match answer["status"].as_str() {
-                Some("redirect") => hint = answer["leader"].as_u64().unwrap_or_default(),
+                Some("redirect") => {
+                    hint = answer["leader"].as_u64().unwrap_or_default();
+                    // The leader was slow, not wrong. Give it one more turn. The
+                    // write ID makes a repeated proposal harmless.
+                    if hint != 0 && slow.take_if(|n| *n == hint).is_some() {
+                        targets.push(hint);
+                    }
+                }
                 Some("busy") => busy = true,
                 Some("ok" | "missing" | "conflict" | "id_reuse") => {
                     cache.store(node, Relaxed);
                     return answer;
                 }
+                _ if Instant::now() >= turn => slow = Some(node),
                 _ => {}
             }
         }
@@ -203,14 +254,15 @@ impl Router {
         // Forwarded frames can grow during JSON re-encoding. The public
         // limit still applies at ingress and field limits apply on both ports.
         let limit = if direct { 16384 } else { REQUEST_LIMIT };
-        let cmd = read_line(&mut stream, until, limit)
-            .ok()
-            .and_then(|b| decode(&b, direct));
-        let reply = if let Some(cmd) = cmd {
-            self.route(cmd, direct, until)
-        } else {
-            self.counts.invalid.fetch_add(1, Relaxed);
-            status("invalid")
+        use io::ErrorKind::{TimedOut, WouldBlock};
+        let line = read_line(&mut stream, until, limit);
+        let reply = match line.map(|b| decode(&b, direct)) {
+            Ok(Some(cmd)) => self.route(cmd, direct, until),
+            Err(e) if matches!(e.kind(), TimedOut | WouldBlock) => status("unavailable"),
+            _ => {
+                self.counts.invalid.fetch_add(1, Relaxed);
+                status("invalid")
+            }
         };
         if reply["status"] == "unavailable" {
             self.counts.unavailable.fetch_add(1, Relaxed);
@@ -222,7 +274,7 @@ impl Router {
 fn listen(router: Arc<Router>, listener: TcpListener, direct: bool) {
     let (tx, rx) = mpsc::sync_channel(32);
     let shared = Arc::new(Mutex::new(rx));
-    for _ in 0..12 {
+    for _ in 0..WORKERS {
         let workers = shared.clone();
         let r = router.clone();
         thread::spawn(move || loop {
@@ -261,9 +313,42 @@ pub fn serve(node: u64, base: u16, dir: &str) {
         base,
         groups,
         leaders: Default::default(),
+        public: Default::default(),
+        forwarded: Default::default(),
         counts: Default::default(),
     });
     let peer_router = router.clone();
     thread::spawn(move || listen(peer_router, peers, true));
     listen(router, clients, false);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refused_slots_do_not_change_the_count() {
+        let count = AtomicUsize::new(0);
+        for _ in 0..3 {
+            let held: Vec<_> = (0..PER_SHARD)
+                .map(|_| Slot::take(&count).unwrap())
+                .collect();
+            for _ in 0..50 {
+                assert!(Slot::take(&count).is_none());
+            }
+            assert_eq!(count.load(Relaxed), PER_SHARD);
+            drop(held);
+            assert_eq!(count.load(Relaxed), 0);
+        }
+    }
+
+    #[test]
+    fn an_expired_request_is_not_malformed() {
+        let listener = TcpListener::bind(client_addr(0, 0, false)).unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        client.write_all(b"{\"op\":\"status\"}\n").unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        let error = read_line(&mut server, Instant::now(), REQUEST_LIMIT).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
 }
