@@ -324,16 +324,29 @@ test('packet history only shows drops known at the selected millisecond', async 
   const schedule = await download(page, 'Export scenario')
   const first = simulate(schedule).packets[0]
   const cut = first.end - 1
+  schedule.name = 'In-flight partition'
   schedule.actions.unshift({ type: 'partition', at: cut, group: [first.to] })
   await upload(page, JSON.stringify(schedule))
+  // FileChooser.setFiles returns before File.text resolves. Seeking a previous
+  // schedule would let the async import reset the clock after this step.
+  await button(page, 'Choose scenario, In-flight partition').waitFor()
   await seek(page, cut - 1)
+  assert.equal(await now(page), cut - 1)
   await click(page, 'Inspect packets')
   const form = dialog(page)
   const filter = form.getByLabel('Status')
   await filter.selectOption('Dropped')
   assert.match(await form.innerText(), /0 packets through/)
   await filter.selectOption('In flight')
-  assert.ok((await form.getByText(/RequestVote/).count()) > 0)
+  const expected = simulate(schedule).packets.filter(
+    (p) => p.kind === 'vote' && p.start < cut && p.end >= cut && (p.dropAt ?? Infinity) >= cut,
+  )
+  assert.ok(expected.length > 0)
+  await form
+    .getByText(/RequestVote/)
+    .first()
+    .waitFor()
+  assert.equal(await form.getByText(/RequestVote/).count(), expected.length)
   await page.keyboard.press('Escape')
   await seek(page, cut)
   await click(page, 'Inspect packets')

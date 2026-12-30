@@ -31,7 +31,12 @@ async function bundle() {
   const result = html
     .replace('/*STYLE*/', () => file('.css'))
     .replace('/*CODE*/', () => file('.js'))
-    .replace('LICENSES', () => notices.join('\n').replaceAll('--', '–'))
+    .replace('LICENSES', () =>
+      notices
+        .join('\n')
+        .replaceAll('--', '–')
+        .replace(/[ \t]+$/gm, ''),
+    )
   await mkdir('dist', { recursive: true })
   await writeFile('dist/index.html', result)
   return result

@@ -20,6 +20,7 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: npm run check
+      - run: cmp dist/index.html offline/Quorum-Lab.html
       - run: node scripts/cli.ts verify
       - run: npx playwright install --with-deps chromium --only-shell
       - run: npm run test:browser
