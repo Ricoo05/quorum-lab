@@ -70,7 +70,51 @@ test('a partition cancels a packet arriving at the cut, even if healed at that i
     { at: first.end, type: 'heal' },
   ])
   assert.equal(trace.packets[0].dropped, true)
+  assert.equal(trace.packets[0].dropAt, first.end)
+  assert.equal(trace.packets[0].reason, 'partition')
   assert.ok(!trace.packets.some(p => p.kind === 'ballot' && p.from === first.to && p.start === first.end))
+})
+
+test('in-flight drops retain the first cause and the time it became visible', () => {
+  const first = run([]).packets[0]
+  const at = first.start + 1
+  const crash: Action = { at, type: 'crash', node: first.to }
+  const cut: Action = { at, type: 'partition', group: [first.to] }
+  const stopped = run([crash, { ...cut, at: at + 1 }]).packets[0]
+  const isolated = run([cut, { ...crash, at: at + 1 }]).packets[0]
+  assert.deepEqual(stopped, { ...first, dropped: true, dropAt: at, reason: 'offline' })
+  assert.deepEqual(isolated, { ...first, dropped: true, dropAt: at, reason: 'partition' })
+  assert.equal(first.dropAt, undefined)
+  assert.equal(first.reason, undefined)
+})
+
+test('drops at send distinguish offline recipients, cut links and random loss', () => {
+  const trace = run([
+    { at: 0, type: 'network', latency: 35, loss: 100 },
+    { at: 0, type: 'partition', group: [1, 2] },
+    { at: 0, type: 'crash', node: 1 },
+  ], { size: 5 })
+  const packets = trace.packets.slice(0, 4)
+  assert.deepEqual(packets.map(p => p.reason), ['offline', 'partition', 'loss', 'loss'])
+  assert.ok(packets.every(p => p.dropped && p.start === p.dropAt))
+})
+
+test('packet summaries describe the messages as sent, including negative responses', () => {
+  const { cluster } = fixture()
+  const { network, replicas } = cluster
+  const send = (rpc: Rpc) => network.send(100, replicas[0].state, replicas[1].state, rpc)
+  send({ kind: 'vote', lastIndex: 3, lastTerm: 2 })
+  send({ kind: 'ballot', granted: false })
+  send({ kind: 'ballot', granted: true })
+  send({ kind: 'append', prevIndex: 2, prevTerm: 1, commit: 1, entries: [entry] })
+  send({ kind: 'append', prevIndex: 3, prevTerm: 1, commit: 3, entries: [] })
+  send({ kind: 'ack', success: true, index: 3 })
+  send({ kind: 'ack', success: false, index: 2 })
+  assert.deepEqual(network.packets.map(p => p.summary), [
+    'Last index 3 · last term 2', 'Vote denied', 'Vote granted',
+    '1 entry · prev 2 (term 1) · commit 1', 'Heartbeat · prev 3 (term 1) · commit 3',
+    'Matched through index 3', 'Rejected at prev index 2',
+  ])
 })
 
 test('total packet loss prevents election until delivery resumes', () => {

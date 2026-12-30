@@ -30,11 +30,11 @@ function act(cluster: Cluster, action: Action, request: number) {
       })
       break
     case 'partition':
-      network.partition(action.group)
+      network.partition(action.group, at)
       events.push({ at, kind: 'fault', detail: `Isolated ${action.group.map(label).join(', ')} from the cluster` })
       break
     case 'heal':
-      network.partition([])
+      network.partition([], at)
       events.push({ at, kind: 'recover', detail: 'Partition healed' })
       break
   }

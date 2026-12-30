@@ -23,6 +23,12 @@ Run [Leader isolation](../examples/leader-isolation.json) with `node scripts/cli
 
 A partition cancels in-flight packets across the new cut. A crash cancels packets addressed to that node. Its earlier outbound messages can still arrive. Healing removes the cut and leaves dropped packets lost. A packet's `end` is its scheduled arrival time, even for a drop or an arrival beyond the run.
 
+## Reading a packet
+
+The [packet trace](../src/model.ts) summarizes each message when it leaves the sender. A vote request shows the candidate's last index and term. A ballot records the decision. An append shows the entry count or heartbeat, the preceding index and term, and the leader's commit index. A reply identifies the matched prefix or rejected probe.
+
+For rewind, `dropped` describes the final outcome. Show the reason only once the playhead reaches `dropAt`. A packet sent at 100 ms and cut off at 120 ms is still in flight at 110 ms. The first cancellation fixes the time and cause. When several conditions apply at send time, the trace reports an offline receiver first, then a partition, then random loss.
+
 ## Elections and replication
 
 [`Replica`](../src/engine/replica.ts) implements the server rules in [Figure 2](https://raft.github.io/raft.pdf#page=4). Followers and candidates draw election timeouts of 300–600 ms. On expiry a server advances its term, votes for itself and requests votes. A voter compares the last log term first, then length, and can support only one candidate in a term. Any higher-term message causes a server to adopt that term and follow.

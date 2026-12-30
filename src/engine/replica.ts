@@ -56,7 +56,7 @@ export class Replica {
       this.emit('recover', `${label(this.state.id)} restarted`)
     } else {
       this.deadline = Infinity
-      this.cluster.network.crash(this.state.id)
+      this.cluster.network.crash(this.state.id, this.cluster.now)
       this.emit('fault', `${label(this.state.id)} crashed`)
     }
   }

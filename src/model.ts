@@ -46,6 +46,10 @@ export interface Packet {
   kind: 'vote' | 'ballot' | 'append' | 'ack'
   term: number
   dropped: boolean
+  // The trace records final outcomes. Replays expose a drop only at dropAt.
+  dropAt?: number
+  reason?: 'loss' | 'offline' | 'partition'
+  summary?: string
 }
 
 export type EventKind = 'election' | 'leader' | 'stepdown' | 'write' | 'reject' | 'commit' | 'repair' | 'fault' | 'recover' | 'violation'
