@@ -1,4 +1,5 @@
-import type { Entry, LabEvent, Packet, Peer } from '../model.ts'
+import { baseOf, entryAt, lastIndex, termAt } from '../log.ts'
+import type { Entry, LabEvent, Packet, Peer, Snapshot } from '../model.ts'
 import { label, Monitor, sameEntry } from './monitor.ts'
 import { Network, type Rpc } from './network.ts'
 import { randomStream } from './random.ts'
@@ -10,9 +11,11 @@ export interface Cluster {
   events: LabEvent[]
   monitor: Monitor
   quorum: number
+  compactAfter: number
 }
 
 const heartbeat = 100
+const snapshotDelay = 10
 
 /**
  * A single Raft server. Replacing published state instead of mutating it lets
@@ -22,6 +25,8 @@ const heartbeat = 100
 export class Replica {
   state: Peer
   deadline = Infinity
+  snapshotAt = Infinity
+  private writing: Snapshot | null = null
   private cluster: Cluster
   private clock: () => number
   private votes = new Set<number>()
@@ -53,9 +58,13 @@ export class Replica {
     this.state = { ...this.state, up, role: 'follower' }
     if (up) {
       this.resetTimer()
+      this.scheduleSnapshot()
       this.emit('recover', `${label(this.state.id)} restarted`)
     } else {
       this.deadline = Infinity
+      // A half-written snapshot is lost. The log it would have replaced is not.
+      this.snapshotAt = Infinity
+      this.writing = null
       this.cluster.network.crash(this.state.id, this.cluster.now)
       this.emit('fault', `${label(this.state.id)} crashed`)
     }
@@ -67,11 +76,16 @@ export class Replica {
   }
 
   private sendAppend(to: number) {
-    const { log, commit } = this.state
+    const { log, commit, snapshot } = this.state
     const prevIndex = this.next[to]
+    if (snapshot && prevIndex < snapshot.index) {
+      // The entries this follower needs were discarded. Send their result.
+      this.send(to, { kind: 'snapshot', snapshot })
+      return
+    }
     this.send(to, {
-      kind: 'append', prevIndex, prevTerm: log[prevIndex - 1]?.term ?? 0,
-      entries: log.slice(prevIndex), commit,
+      kind: 'append', prevIndex, prevTerm: termAt(this.state, prevIndex) ?? 0,
+      entries: log.slice(prevIndex - baseOf(this.state)), commit,
     })
   }
 
@@ -82,7 +96,7 @@ export class Replica {
   }
 
   timeout() {
-    const { id, term, log, role } = this.state
+    const { id, term, role } = this.state
     if (role === 'leader') {
       this.deadline = this.cluster.now + heartbeat
       this.broadcast()
@@ -94,20 +108,24 @@ export class Replica {
     this.emit('election', `${label(id)} started an election for term ${term + 1}`)
     for (const { state } of this.cluster.replicas) {
       if (state.id !== id) this.send(state.id, {
-        kind: 'vote', lastIndex: log.length, lastTerm: log.at(-1)?.term ?? 0,
+        kind: 'vote', lastIndex: lastIndex(this.state), lastTerm: this.lastTerm(),
       })
     }
     this.checkVotes()
   }
 
+  private lastTerm() {
+    return termAt(this.state, lastIndex(this.state)) ?? 0
+  }
+
   private checkVotes() {
     if (this.votes.size < this.cluster.quorum) return
-    const { id, term, log } = this.state
+    const { id, term } = this.state
     this.state = { ...this.state, role: 'leader' }
     this.emit('leader', `${label(id)} became leader for term ${term}`)
     this.cluster.monitor.elected(this.cluster.now, this.state)
     this.deadline = this.cluster.now + heartbeat
-    this.next = this.cluster.replicas.map(() => log.length)
+    this.next = this.cluster.replicas.map(() => lastIndex(this.state))
     this.matched = this.cluster.replicas.map(() => 0)
     // A new-term no-op lets the leader commit an inherited prefix even if
     // there is no client traffic in its own term.
@@ -127,9 +145,10 @@ export class Replica {
   private append(entry: Entry) {
     const { id, log } = this.state
     this.state = { ...this.state, log: [...log, entry] }
-    this.matched[id] = log.length + 1
+    const index = lastIndex(this.state)
+    this.matched[id] = index
     if (entry.request) {
-      this.emit('write', `${label(id)} appended ${entry.key}=${entry.value}`, log.length + 1, entry.request)
+      this.emit('write', `${label(id)} appended ${entry.key}=${entry.value}`, index, entry.request)
     }
     this.advance()
     this.broadcast()
@@ -145,50 +164,100 @@ export class Replica {
   }
 
   private apply(through: number) {
-    const { commit, log } = this.state
+    const { commit } = this.state
     if (through <= commit) return
     const kv = { ...this.state.kv }
-    for (let i = commit; i < through; i++) {
-      const entry = log[i]
-      this.cluster.monitor.committed(this.cluster.now, this.state, i + 1, entry)
+    for (let index = commit + 1; index <= through; index++) {
+      const entry = entryAt(this.state, index)!
+      this.cluster.monitor.committed(this.cluster.now, this.state, index, entry)
       if (entry.request) kv[entry.key] = entry.value
     }
     this.state = { ...this.state, commit: through, kv }
+    this.scheduleSnapshot()
+  }
+
+  // Applied state is replaced, never mutated, so holding a reference is a free
+  // copy-on-write image. The server keeps serving while the snapshot is written.
+  private scheduleSnapshot() {
+    const { commit, kv } = this.state
+    if (this.writing || commit - baseOf(this.state) < this.cluster.compactAfter) return
+    this.writing = { index: commit, term: termAt(this.state, commit)!, kv }
+    this.snapshotAt = this.cluster.now + snapshotDelay
+  }
+
+  /** Swap the covered prefix for the finished snapshot. */
+  compact() {
+    const snapshot = this.writing!
+    this.writing = null
+    this.snapshotAt = Infinity
+    const base = baseOf(this.state)
+    // The leader may have installed a newer snapshot here in the meantime.
+    if (snapshot.index > base) {
+      this.state = { ...this.state, snapshot, log: this.state.log.slice(snapshot.index - base) }
+      const count = snapshot.index - base
+      this.emit('compact',
+        `${label(this.state.id)} replaced ${count} ${count === 1 ? 'entry' : 'entries'} with a snapshot through #${snapshot.index}`,
+        snapshot.index)
+    }
+    this.scheduleSnapshot()
   }
 
   private advance() {
     // The quorum-th longest confirmed prefix is on enough distinct servers.
     // Counting replicas can only directly commit an entry of this leader's term.
     const through = [...this.matched].sort((a, b) => b - a)[this.cluster.quorum - 1]
-    if (this.state.log[through - 1]?.term === this.state.term) this.apply(through)
+    if (entryAt(this.state, through)?.term === this.state.term) this.apply(through)
   }
 
   private receiveAppend(from: number, rpc: Extract<Rpc, { kind: 'append' }>) {
     this.follow(this.state.term)
     this.resetTimer()
     const { prevIndex, prevTerm, entries, commit } = rpc
-    const { log, id } = this.state
+    const { id } = this.state
+    const base = baseOf(this.state)
     const reject = () => this.send(from, { kind: 'ack', success: false, index: prevIndex })
-    if (prevIndex && log[prevIndex - 1]?.term !== prevTerm) return reject()
+    // Below our snapshot the entries are gone, but they were committed. Skip to
+    // the first one we can still compare.
+    if (prevIndex >= base && termAt(this.state, prevIndex) !== prevTerm) return reject()
 
     // A delayed, shorter request must never truncate a matching suffix.
-    for (let i = 0; i < entries.length; i++) {
-      const offset = prevIndex + i
-      if (sameEntry(log[offset], entries[i])) continue
-      if (offset < this.state.commit) {
+    for (let i = Math.max(0, base - prevIndex); i < entries.length; i++) {
+      const position = prevIndex + i + 1
+      if (sameEntry(entryAt(this.state, position), entries[i])) continue
+      if (position <= this.state.commit) {
         // Reachable under the intentionally broken quorum rule. Preserve the
         // observed state rather than quietly rewriting an applied command.
-        this.cluster.monitor.rollback(this.cluster.now, this.state, offset + 1)
+        this.cluster.monitor.rollback(this.cluster.now, this.state, position)
         return reject()
       }
-      if (offset < log.length) {
-        this.emit('repair', `${label(id)} replaced its log from #${offset + 1}`, offset + 1)
+      if (position <= lastIndex(this.state)) {
+        this.emit('repair', `${label(id)} replaced its log from #${position}`, position)
       }
-      this.state = { ...this.state, log: log.slice(0, offset).concat(entries.slice(i)) }
+      this.state = { ...this.state, log: this.state.log.slice(0, position - base - 1).concat(entries.slice(i)) }
       break
     }
     const index = prevIndex + entries.length
     this.apply(Math.min(commit, index))
+    this.send(from, { kind: 'ack', success: true, index })
+  }
+
+  private receiveSnapshot(from: number, snapshot: Snapshot) {
+    this.follow(this.state.term)
+    this.resetTimer()
+    const { index, term, kv } = snapshot
+    const held = termAt(this.state, index)
+    if (index <= this.state.commit) {
+      // Late or repeated. Our own state already includes it, and going back
+      // would undo applied writes.
+      const conflicting = held !== undefined && held !== term
+      if (conflicting) this.cluster.monitor.rollback(this.cluster.now, this.state, index)
+      this.send(from, { kind: 'ack', success: !conflicting, index })
+      return
+    }
+    // A matching entry proves the suffix after it belongs to the same history.
+    const log = held === term ? this.state.log.slice(index - baseOf(this.state)) : []
+    this.state = { ...this.state, snapshot, log, commit: index, kv }
+    this.emit('install', `${label(this.state.id)} installed ${label(from)}’s snapshot through #${index}`, index)
     this.send(from, { kind: 'ack', success: true, index })
   }
 
@@ -199,9 +268,9 @@ export class Replica {
     const current = term === p.term
     switch (rpc.kind) {
       case 'vote': {
-        const lastTerm = p.log.at(-1)?.term ?? 0
+        const lastTerm = this.lastTerm()
         const fresh = rpc.lastTerm > lastTerm ||
-          (rpc.lastTerm === lastTerm && rpc.lastIndex >= p.log.length)
+          (rpc.lastTerm === lastTerm && rpc.lastIndex >= lastIndex(p))
         const granted = current && fresh && (p.votedFor === null || p.votedFor === from)
         if (granted) {
           this.state = { ...p, votedFor: from }
@@ -219,6 +288,10 @@ export class Replica {
       case 'append':
         if (current) this.receiveAppend(from, rpc)
         else this.send(from, { kind: 'ack', success: false, index: rpc.prevIndex })
+        break
+      case 'snapshot':
+        if (current) this.receiveSnapshot(from, rpc.snapshot)
+        else this.send(from, { kind: 'ack', success: false, index: rpc.snapshot.index })
         break
       case 'ack':
         if (current && p.role === 'leader') {

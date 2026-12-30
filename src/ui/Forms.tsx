@@ -251,6 +251,26 @@ export function Configure({ scenario, save }: { scenario: Scenario; save: (s: Sc
             onChange={(e) => set({ ...s, duration: Number(e.target.value) })}
           />
         </label>
+        <label>
+          Log compaction
+          <select
+            value={s.compactAfter ?? 0}
+            onChange={(e) => {
+              const { compactAfter: _, ...rest } = s
+              const n = Number(e.target.value)
+              set(n ? { ...rest, compactAfter: n } : rest)
+            }}
+          >
+            <option value={0}>Off, keep whole logs</option>
+            {[...new Set([2, 4, 8, 16, ...(s.compactAfter ? [s.compactAfter] : [])])]
+              .sort((a, b) => a - b)
+              .map((n) => (
+                <option key={n} value={n}>
+                  Every {n} committed entries
+                </option>
+              ))}
+          </select>
+        </label>
       </div>
       <label className="check">
         <input type="checkbox" checked={blank} onChange={(e) => setBlank(e.target.checked)} />
@@ -303,6 +323,11 @@ export function Guide() {
       <p>
         Fault finder searches for two different values committed at the same index under a smaller quorum.
         Compare replays the same inputs under both rules.
+      </p>
+      <h3>Compact the log</h3>
+      <p>
+        <b>Snapshot catch-up</b> turns on log compaction. Servers replace old committed entries with a
+        snapshot. E crashes, misses entries the others discard, and receives the snapshot when it returns.
       </p>
       <h3>Control time</h3>
       <p>

@@ -184,11 +184,11 @@ export function Topology({ frame, trace, time, onNode, onPackets }: TopologyProp
             y = coordinate(1)
           const dropped = p.dropAt !== undefined && p.dropAt <= time
           if (dropped && t > 0.5) return null
-          const color = dropped ? '#e34236' : p.kind === 'append' ? '#ff5b26' : '#5079e8'
+          const color = dropped ? '#e34236' : p.kind === 'append' ? '#ff5b26' : p.kind === 'snapshot' ? '#8557dd' : '#5079e8'
           return (
             <g key={p.id} fill={color}>
               <circle cx={x + '%'} cy={y + '%'} r="8" opacity=".16" />
-              <circle cx={x + '%'} cy={y + '%'} r="4.5" stroke="white" strokeWidth="1.5" />
+              <circle cx={x + '%'} cy={y + '%'} r={p.kind === 'snapshot' ? '6.5' : '4.5'} stroke="white" strokeWidth="1.5" />
             </g>
           )
         })}

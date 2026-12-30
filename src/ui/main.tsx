@@ -40,6 +40,7 @@ const descriptions = [
   'Lose the majority, then bring replicas back one at a time.',
   'Delay and drop packets to test how elections handle a noisy network.',
   'Lower the voting threshold and watch two groups commit different values.',
+  'Restart a server whose missing entries were compacted, and send it a snapshot instead.',
 ]
 const dialogNames = {
   guide: 'Quick guide',

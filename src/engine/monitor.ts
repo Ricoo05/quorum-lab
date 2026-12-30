@@ -1,3 +1,4 @@
+import { baseOf, entryAt } from '../log.ts'
 import type { Entry, LabEvent, Peer } from '../model.ts'
 
 export function label(id: number) {
@@ -43,7 +44,8 @@ export class Monitor {
     for (const [index, { entry, node, term }] of this.applied) {
       // An inherited entry may have been written long before a new leader
       // committed it. Check completeness against the *commit* term.
-      if (term < p.term && !sameEntry(p.log[index - 1], entry)) {
+      // Entries inside a snapshot are gone. The auditor checks its contents.
+      if (index > baseOf(p) && term < p.term && !sameEntry(entryAt(p, index), entry)) {
         this.report(`missing-${p.term}-${p.id}`, at, p,
           `${label(p.id)} won without ${label(node)}’s committed entry #${index}`, index, entry.request)
         break
@@ -73,6 +75,6 @@ export class Monitor {
 
   rollback(at: number, p: Peer, index: number) {
     this.report(`overwrite-${index}-${p.id}`, at, p,
-      `${label(p.id)} refused to overwrite committed entry #${index}`, index, p.log[index - 1].request)
+      `${label(p.id)} refused to overwrite committed entry #${index}`, index, entryAt(p, index)?.request)
   }
 }

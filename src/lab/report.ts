@@ -1,4 +1,5 @@
 import { audit } from '../audit.ts'
+import { entryAt } from '../log.ts'
 import type { Entry, Frame, Scenario, Trace } from '../model.ts'
 
 export interface Receipt extends Entry {
@@ -31,8 +32,9 @@ function* receipts(trace: Trace): Generator<Receipt> {
   for (const frame of trace.frames) {
     for (const peer of frame.peers) {
       for (let i = previous.get(peer.id) ?? 0; i < peer.commit; i++) {
-        const item = peer.log[i]
-        if (item.request !== 0) yield { ...item, node: peer.id, index: i + 1, at: frame.at }
+        // An installed snapshot advances the commit index without showing its entries.
+        const item = entryAt(peer, i + 1)
+        if (item && item.request !== 0) yield { ...item, node: peer.id, index: i + 1, at: frame.at }
       }
       previous.set(peer.id, peer.commit)
     }
@@ -90,6 +92,8 @@ export function analyze(scenario: Scenario, trace: Trace) {
     size: scenario.size,
     duration: scenario.duration,
     leadersElected: trace.events.filter(e => e.kind === 'leader').length,
+    snapshotsTaken: trace.events.filter(e => e.kind === 'compact').length,
+    snapshotsInstalled: trace.events.filter(e => e.kind === 'install').length,
     packetsSent: trace.packets.length,
     packetsDropped: trace.packets.filter(p => p.dropped).length,
     committed: first.size,

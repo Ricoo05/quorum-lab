@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "name": "Snapshot catch-up",
+  "seed": 45,
+  "mode": "raft",
+  "size": 5,
+  "duration": 9000,
+  "compactAfter": 4,
+  "actions": [
+    { "at": 800, "type": "write", "key": "region", "value": "west" },
+    { "at": 1400, "type": "crash", "node": 4 },
+    { "at": 1800, "type": "write", "key": "capacity", "value": "64" },
+    { "at": 2300, "type": "write", "key": "region", "value": "north" },
+    { "at": 2800, "type": "write", "key": "capacity", "value": "96" },
+    { "at": 3300, "type": "write", "key": "traffic", "value": "50%" },
+    { "at": 3800, "type": "write", "key": "traffic", "value": "100%" },
+    { "at": 5200, "type": "restart", "node": 4 },
+    { "at": 6800, "type": "write", "key": "region", "value": "south" }
+  ]
+}

@@ -53,41 +53,52 @@ function generate(seed: number): Scenario {
   return validateScenario({ version: 1, name: 'Stress ' + seed, size, seed, mode: 'raft', duration: at + 6000, actions })
 }
 
-function run(count: number, firstSeed: number) {
+// The same faults with thresholds from 1 to 6, so that lagging servers often
+// need entries which the leader has already discarded.
+function compacting(seed: number): Scenario {
+  return validateScenario({ ...generate(seed), name: `Stress ${seed} compacted`, compactAfter: 1 + seed % 6 })
+}
+
+function run(count: number, firstSeed: number, compact: boolean) {
+  let installed = 0
   let frames = 0
   let packets = 0
   let recovered = 0
   for (let seed = firstSeed; seed < firstSeed + count; seed++) {
-    const scenario = generate(seed)
+    const scenario = compact ? compacting(seed) : generate(seed)
     try {
       const trace = simulate(scenario)
       const findings = audit(trace)
       if (findings.length) throw new Error(JSON.stringify(findings, null, 2))
       frames += trace.frames.length
       packets += trace.packets.length
+      installed += trace.events.filter(event => event.kind === 'install').length
       const final = trace.frames.at(-1)!
       if (final.peers.every(peer => peer.kv.probe === String(seed))) recovered++
     } catch (error) {
       console.error(`Reproduce with node scripts/stress.ts 1 ${seed}`)
-      console.error(`Export with node scripts/stress.ts --scenario ${seed} > failure.json`)
+      console.error(`Export with node scripts/stress.ts --scenario ${seed}${compact ? ' --compact' : ''} > failure.json`)
       throw error
     }
   }
-  console.log(`No safety findings in ${count} runs (seeds ${firstSeed}–${firstSeed + count - 1}).`)
+  console.log(`${compact ? 'With compaction, no' : 'No'} safety findings in ${count} runs (seeds ${firstSeed}–${firstSeed + count - 1}).`)
   console.log(`Audited ${frames} frames across ${packets} packets. Final probe applied on every peer in ${recovered}/${count} runs.`)
+  if (compact) console.log(`Installed ${installed} snapshots on servers that had fallen behind.`)
 }
 
-const args = process.argv.slice(2)
+const compact = process.argv.at(-1) === '--compact'
+const args = process.argv.slice(2, compact ? -1 : undefined)
 const exportOnly = args[0] === '--scenario'
 const count = exportOnly ? 1 : Number(args[0] ?? 100)
 const firstSeed = Number(args[1] ?? 1)
-if (args.length > 2 || (exportOnly && !args[1]) ||
+if (args.length > 2 || (exportOnly && !args[1]) || (compact && !exportOnly) ||
     !Number.isInteger(count) || count < 1 || count > 100000 ||
     !Number.isInteger(firstSeed) || firstSeed < 1 || firstSeed + count - 1 > 2147483647) {
-  console.error('Usage: node scripts/stress.ts [count] [firstSeed] | --scenario seed')
+  console.error('Usage: node scripts/stress.ts [count] [firstSeed] | --scenario seed [--compact]')
   process.exitCode = 2
 } else if (exportOnly) {
-  console.log(JSON.stringify(generate(firstSeed), null, 2))
+  console.log(JSON.stringify((compact ? compacting : generate)(firstSeed), null, 2))
 } else {
-  run(count, firstSeed)
+  run(count, firstSeed, false)
+  run(count, firstSeed, true)
 }

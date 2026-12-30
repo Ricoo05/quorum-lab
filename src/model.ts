@@ -14,6 +14,8 @@ export interface Scenario {
   size: 3 | 5 | 7
   mode: Mode
   duration: number
+  // Snapshot once this many committed entries pile up. Omit to keep whole logs.
+  compactAfter?: number
   actions: Action[]
 }
 
@@ -25,13 +27,22 @@ export interface Entry {
   request: number
 }
 
+/** Everything the discarded entries 1..index did, plus what log matching still needs. */
+export interface Snapshot {
+  index: number
+  term: number
+  kv: Record<string, string>
+}
+
 export interface Peer {
   id: number
   up: boolean
   role: 'leader' | 'candidate' | 'follower'
   term: number
   votedFor: number | null
-  // No sentinel element. Commit is a count, 0 means nothing committed.
+  // Entries after the snapshot, or every entry when there is none. No sentinel
+  // element. Commit counts from the start of history, 0 means nothing committed.
+  snapshot?: Snapshot
   log: Entry[]
   commit: number
   kv: Record<string, string>
@@ -43,7 +54,7 @@ export interface Packet {
   to: number
   start: number
   end: number
-  kind: 'vote' | 'ballot' | 'append' | 'ack'
+  kind: 'vote' | 'ballot' | 'append' | 'snapshot' | 'ack'
   term: number
   dropped: boolean
   // The trace records final outcomes. Replays expose a drop only at dropAt.
@@ -52,7 +63,7 @@ export interface Packet {
   summary?: string
 }
 
-export type EventKind = 'election' | 'leader' | 'stepdown' | 'write' | 'reject' | 'commit' | 'repair' | 'fault' | 'recover' | 'violation'
+export type EventKind = 'election' | 'leader' | 'stepdown' | 'write' | 'reject' | 'commit' | 'repair' | 'fault' | 'recover' | 'compact' | 'install' | 'violation'
 export interface LabEvent {
   at: number
   kind: EventKind

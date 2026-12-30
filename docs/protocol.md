@@ -17,7 +17,8 @@ Run [Leader isolation](../examples/leader-isolation.json) with `node scripts/cli
 1. Execute scheduled actions in file order.
 2. Deliver due packets in send order. A heartbeat arriving at the election deadline can prevent the election.
 3. Fire remaining expired timers in ascending node ID order.
-4. Record the initial frame or a changed peer or network state. Each frame shows the end of that millisecond.
+4. Replace covered log entries for each snapshot that has finished writing.
+5. Record the initial frame or a changed peer or network state. Each frame shows the end of that millisecond.
 
 [`random.ts`](../src/engine/random.ts) gives each server a seeded timer stream. Separate streams drive packet delay and loss. [The network](../src/engine/network.ts) starts with 35 ms one-way delay and zero random loss. Each send samples ±25% jitter, rounded to a whole millisecond with a minimum of one. Changing delay or loss affects future sends.
 
@@ -37,9 +38,27 @@ A leader sends append requests on election, on each accepted write and every 100
 
 The leader counts its own log and each peer's confirmed prefix once. It advances commitment by counting replicas only for a current-term entry. Earlier entries commit along with it. [Figure 8](https://raft.github.io/raft.pdf#page=8) explains the danger of counting older entries directly. The [initial no-op](https://raft.github.io/raft.pdf#page=13) lets a new leader commit inherited work during idle periods. Followers apply the advertised commit only through the prefix confirmed by that request.
 
+## Log compaction
+
+Run `node scripts/cli.ts replay snapshot-catch-up`, or open **Snapshot catch-up** in the browser. E crashes at 1,400 ms with two entries. By 2,386 ms A has discarded entries 1 to 4. When E restarts at 5,200 ms, A cannot send entry 3, so it sends its snapshot. E installs it at 5,315 ms and receives the later entries normally.
+
+A scenario opts in with `compactAfter`. Without it, servers keep whole logs. This follows Section 7 of the [Raft paper](https://raft.github.io/raft.pdf).
+
+| Decision | Reason |
+| --- | --- |
+| Each server compacts on its own, and only committed entries. | Committed entries are final, so no coordination is needed. An uncommitted entry might still be replaced. |
+| A snapshot keeps the **index and term** of its last entry. | The next append names the entry before it. That entry may be the one just discarded, and log matching still has to check it. |
+| Writing takes 10 ms and captures the state from when it began. | A real server keeps serving during a snapshot. Applied state is replaced and never mutated, so holding a reference gives a copy-on-write image. Mixing newer values with the older index would corrupt the replica that installs it. |
+| A crash discards an unfinished snapshot. | The log is trimmed only after the snapshot is complete, so nothing is lost. |
+| The leader sends a snapshot when a follower's next entry is at or below its own snapshot index. | The entries are gone. Their result is all that is left to send. |
+| A follower keeps the entries after a snapshot if its entry at that index and term matches. Otherwise it drops its log. | A match proves the suffix has the same history. A conflicting suffix cannot have been committed. |
+| A follower ignores a snapshot at or below its commit index. | A delayed message must not undo applied writes. |
+
+**A cost worth noticing.** Servers compact right up to the commit index. A follower whose acknowledgement is still in flight can then need a whole snapshot when it lacked only a commit notice. In the example this happens to B at 6,914 ms. Production systems usually keep some trailing entries to avoid it. Snapshots here also travel as one message, without chunks.
+
 ## Model boundaries
 
 - Membership stays fixed at 3, 5 or 7. Raft requires `floor(n / 2) + 1` votes or replicas. The [unsafe experiment](experiments.md) lowers both thresholds by one. A replica refuses attempts to overwrite applied entries and records a violation.
 - [Writes](../src/model.ts) arrive directly at their target. Without a target, the simulator chooses the live leader with the highest term, breaking ties by lowest ID. There is no client network, retry loop or read protocol.
-- Recovery preserves term, vote, log, commit count and applied key-value state in memory. A restarted node begins as a follower. The model omits disk faults, log compaction and Byzantine behavior.
+- Recovery preserves term, vote, log, commit count and applied key-value state in memory. A restarted node begins as a follower. A snapshot is durable once complete. The model omits disk faults and Byzantine behavior.
 - [The monitor](../src/engine/monitor.ts) records violations as the protocol runs. [The independent auditor](audit.md) checks recorded frames. Neither can prove safety across untested schedules.

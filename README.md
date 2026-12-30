@@ -32,9 +32,13 @@ The conflict is the shared index. A later write at a different index could legit
 
 ![A seven-node case generated from search seed 45, with a safe run at left and contradictory commits at right](docs/comparison.png)
 
+## What happens when the log is thrown away
+
+Real servers cannot keep every entry forever. In [Snapshot catch-up](https://ricoo05.github.io/quorum-lab/#case=snapshot-catch-up&t=5300), four servers replace old entries with a snapshot while E is offline. When E returns, the entry it needs no longer exists, so the leader sends the snapshot instead. The [protocol guide](docs/protocol.md#log-compaction) explains each design choice and its cost.
+
 ## Build your own case
 
-Use **Scenario settings** to set a seed, pick 3, 5 or 7 nodes, and edit or clear the schedule. **Inject fault** can isolate a group, crash or restart servers, change latency and packet loss, or heal a partition. **Write data** can target an individual node. Editing at the playhead preserves later scheduled actions. Undo and redo retain up to 30 edits in the open tab.
+Use **Scenario settings** to set a seed, pick 3, 5 or 7 nodes, and turn on log compaction, and edit or clear the schedule. **Inject fault** can isolate a group, crash or restart servers, change latency and packet loss, or heal a partition. **Write data** can target an individual node. Editing at the playhead preserves later scheduled actions. Undo and redo retain up to 30 edits in the open tab.
 
 **Export** saves the input program as JSON. **Import** replays it in the same build. **Run report** exports the measured results or the full trace, including node snapshots and packets. **Share** copies a link that reopens the current run, including your edits, at the same millisecond. The run travels in the part of the link after `#`, which browsers do not send to the server. Share or export before reloading the app to keep your changes.
 
@@ -72,17 +76,17 @@ Each push to `main` runs the full suite. If it passes, the [workflow](.github/wo
 | Component | Responsibility |
 | --- | --- |
 | [Event loop](src/engine/index.ts) | Jumps between client actions, packet deliveries and election deadlines. Equal-time events have a fixed order. |
-| [Replica](src/engine/replica.ts) | Handles votes, log matching, replication cursors, commitment and recovery. |
-| [Trace audit](src/audit.ts) | Checks ten properties using recorded states independently of the engine’s event messages. |
+| [Replica](src/engine/replica.ts) | Handles votes, log matching, replication cursors, commitment, snapshots and recovery. |
+| [Trace audit](src/audit.ts) | Checks eleven properties using recorded states independently of the engine’s event messages. |
 | [Search](src/lab/explore.ts) | Generates partitions, discovers leaders, routes paired writes and reduces reproducible conflicts. |
 | [Browser](src/ui/main.tsx) | Renders the same deterministic traces used by the CLI. Scrubbing looks up a snapshot without rerunning the protocol. |
 
-The implementation follows the elections and replication rules in [Ongaro and Ousterhout’s Raft paper](https://raft.github.io/raft.pdf). This is a fixed-membership, in-memory simulation for experiments. It omits real storage, live RPCs, log compaction, membership changes and the read protocol. The unsafe variant intentionally breaks quorum intersection.
+The implementation follows the elections and replication rules in [Ongaro and Ousterhout’s Raft paper](https://raft.github.io/raft.pdf). This is a fixed-membership, in-memory simulation for experiments. It omits real storage, live RPCs, membership changes and the read protocol. The unsafe variant intentionally breaks quorum intersection.
 
 ## Verification
 
-The automated suite exercises all 81 distinct two-way partitions across the three supported cluster sizes, stale replies, voting, persistence, rollback protection and independent checks on deliberately malformed histories. Browser tests run the distributable offline and compare its exported trace against the CLI engine.
+The automated suite exercises all 81 distinct two-way partitions across the three supported cluster sizes, stale replies, voting, persistence, rollback protection, log compaction and independent checks on deliberately malformed histories. Browser tests run the distributable offline and compare its exported trace against the CLI engine.
 
-A local run of `node scripts/stress.ts 100000` audited **14,236,222 snapshots** across **91,954,807 simulated packets** for seeds 1 through 100,000. No safety violations were observed. Every replica applied the final recovery probe in each of these runs. The [audit guide](docs/audit.md) covers the limits of this evidence and how to reproduce a particular seed. Passing a finite set of schedules cannot prove protocol correctness.
+A local run of `node scripts/stress.ts 100000` audited **14,236,222 frames** across **91,954,807 simulated packets** for seeds 1 through 100,000. It then replayed the same faults with log compaction, auditing 15,387,436 more frames and 188,611 snapshot installs. No safety violations were observed. Every replica applied the final recovery probe in each of these runs. The [audit guide](docs/audit.md) covers the limits of this evidence and how to reproduce a particular seed. Passing a finite set of schedules cannot prove protocol correctness.
 
 The offline HTML embeds third-party license notices for React, Lucide, Geist and JetBrains Mono.

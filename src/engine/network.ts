@@ -1,4 +1,4 @@
-import type { Entry, Packet, Peer } from '../model.ts'
+import type { Entry, Packet, Peer, Snapshot } from '../model.ts'
 import { randomStream } from './random.ts'
 
 // Requests carry a snapshot of the sender's state. Neither delivery nor an
@@ -7,6 +7,7 @@ export type Rpc =
   | { kind: 'vote'; lastIndex: number; lastTerm: number }
   | { kind: 'ballot'; granted: boolean }
   | { kind: 'append'; prevIndex: number; prevTerm: number; entries: Entry[]; commit: number }
+  | { kind: 'snapshot'; snapshot: Snapshot }
   | { kind: 'ack'; success: boolean; index: number }
 
 interface Envelope {
@@ -25,6 +26,8 @@ function summarize(rpc: Rpc): string {
       const contents = n ? `${n} ${n === 1 ? 'entry' : 'entries'}` : 'Heartbeat'
       return `${contents} · prev ${rpc.prevIndex} (term ${rpc.prevTerm}) · commit ${rpc.commit}`
     }
+    case 'snapshot':
+      return `Snapshot through index ${rpc.snapshot.index} (term ${rpc.snapshot.term})`
     case 'ack':
       return rpc.success ? `Matched through index ${rpc.index}` : `Rejected at prev index ${rpc.index}`
   }

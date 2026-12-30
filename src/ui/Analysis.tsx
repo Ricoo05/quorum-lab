@@ -76,6 +76,9 @@ export function Summary({ data, seek }: { data: Run; seek: (at: number) => void 
           ['Writes committed', report.committed + ' of ' + report.writes.length],
           ['Leader elections won', report.leadersElected],
           ['Packets dropped', report.packetsDropped + ' of ' + report.packetsSent],
+          ...(scenario.compactAfter
+            ? [['Snapshots taken / installed', report.snapshotsTaken + ' / ' + report.snapshotsInstalled]]
+            : []),
           ['Median commit time', report.latencyMs.p50 === null ? '—' : report.latencyMs.p50 + ' ms'],
           ['95th percentile', report.latencyMs.p95 === null ? '—' : report.latencyMs.p95 + ' ms'],
         ].map(([k, v]) => (

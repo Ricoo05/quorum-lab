@@ -918,6 +918,17 @@ td code,
   background: #fff0e6;
   color: #ad410c;
 }
+.entry.archived {
+  color: #673dc2;
+  background: #f1ecfe;
+}
+.entry.archived svg {
+  color: inherit;
+}
+.vacant span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
 .entry.pending svg {
   color: inherit;
 }

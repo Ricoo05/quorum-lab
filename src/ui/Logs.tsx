@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   Activity,
+  Archive,
   ArrowDown,
   ArrowDownToLine,
   Check,
@@ -11,12 +12,14 @@ import {
   FilePenLine,
   Filter,
   GitPullRequest,
+  HardDriveDownload,
   Link,
   Radio,
   ShieldAlert,
   ShieldCheck,
   Zap,
 } from 'lucide-react'
+import { baseOf, entryAt, lastIndex } from '../log.ts'
 import type { EventKind, Frame, LabEvent, Peer } from '../model.ts'
 import { colors, letter, roles, role, seconds, titles } from './format.ts'
 
@@ -30,6 +33,8 @@ const icons = {
   repair: GitPullRequest,
   fault: Zap,
   recover: Link,
+  compact: Archive,
+  install: HardDriveDownload,
   violation: ShieldAlert,
 }
 const tone = {
@@ -42,12 +47,15 @@ const tone = {
   repair: 'violet',
   fault: 'red',
   recover: 'green',
+  compact: 'gray',
+  install: 'violet',
   violation: 'red',
 }
 const groups: Record<string, EventKind[]> = {
   All: [],
   Elections: ['leader', 'election', 'stepdown'],
   Writes: ['write', 'commit', 'reject', 'repair'],
+  Snapshots: ['compact', 'install'],
   Faults: ['fault', 'recover', 'violation'],
 }
 
@@ -139,12 +147,16 @@ export function Replication({
 }) {
   const [kv, setKV] = useState(false)
   const { peers } = frame
-  const cols = Math.max(1, ...peers.map((p) => p.log.length))
+  // Positions that every server has compacted need no column of their own.
+  const first = Math.min(...peers.map(baseOf)) + 1
+  const last = Math.max(first, ...peers.map(lastIndex))
+  const cols = last - first + 1
+  const compacted = peers.some((p) => p.snapshot)
   const scroller = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const div = scroller.current
     if (div) div.scrollLeft = kv || div.clientWidth < 610 ? 0 : div.scrollWidth
-  }, [cols, kv])
+  }, [last, cols, kv])
   return (
     <section className="panel log-panel">
       <div className="panel-head">
@@ -172,10 +184,11 @@ export function Replication({
               <th>Node</th>
               <th>Term</th>
               <th>Commit index</th>
+              {compacted && !kv && <th className="snap">Snapshot</th>}
               {kv ? (
                 <th>Applied values</th>
               ) : (
-                Array.from({ length: cols }, (_, i) => <th key={i}>Index {i + 1}</th>)
+                Array.from({ length: cols }, (_, i) => <th key={i}>Index {first + i}</th>)
               )}
             </tr>
           </thead>
@@ -189,6 +202,18 @@ export function Replication({
                 </th>
                 <td>{p.term}</td>
                 <td>{p.commit}</td>
+                {compacted && !kv && (
+                  <td className={'snap' + (p.snapshot ? '' : ' vacant')}>
+                    {p.snapshot ? (
+                      <button className="entry archived" onClick={() => onNode(p.id)}>
+                        <Archive size={12} />
+                        #1–{p.snapshot.index}
+                      </button>
+                    ) : (
+                      '—'
+                    )}
+                  </td>
+                )}
                 {kv ? (
                   <td>
                     {Object.keys(p.kv).length
@@ -201,10 +226,11 @@ export function Replication({
                   </td>
                 ) : (
                   Array.from({ length: cols }, (_, i) => {
-                    const e = p.log[i]
-                    const applied = i < p.commit
+                    const index = first + i
+                    const e = entryAt(p, index)
+                    const applied = index <= p.commit
                     return (
-                      <td key={i} data-index={i + 1} className={e ? 'filled' : 'vacant'}>
+                      <td key={i} data-index={index} className={e ? 'filled' : 'vacant'}>
                         {e ? (
                           <button
                             onClick={() => onNode(p.id)}
@@ -214,6 +240,8 @@ export function Replication({
                             {applied ? <Check size={12} /> : <ArrowDownToLine size={12} />}
                             {e.request ? e.key + '=' + e.value : 'no-op'}
                           </button>
+                        ) : index <= baseOf(p) ? (
+                          <span title="Compacted into the snapshot">in snapshot</span>
                         ) : (
                           '—'
                         )}
@@ -249,15 +277,22 @@ export function Inspector({ peer, fault, target }: { peer: Peer; fault: () => vo
       </div>
       <h3>Local log</h3>
       <div className="list">
-        {!peer.log.length && 'Empty log.'}
+        {peer.snapshot && (
+          <div className="list-row">
+            <span>#1–{peer.snapshot.index}</span>
+            <code>snapshot, last term {peer.snapshot.term}</code>
+            <span className="green">Committed</span>
+          </div>
+        )}
+        {!lastIndex(peer) && 'Empty log.'}
         {peer.log.map((e, i) => (
           <div className="list-row" key={i}>
             <span>
-              #{i + 1} · T{e.term}
+              #{baseOf(peer) + i + 1} · T{e.term}
             </span>
             <code>{e.request ? e.key + '=' + e.value : 'no-op'}</code>
-            <span className={i < peer.commit ? 'green' : 'orange'}>
-              {i < peer.commit ? 'Committed' : 'Pending'}
+            <span className={baseOf(peer) + i < peer.commit ? 'green' : 'orange'}>
+              {baseOf(peer) + i < peer.commit ? 'Committed' : 'Pending'}
             </span>
           </div>
         ))}

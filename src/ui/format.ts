@@ -15,6 +15,8 @@ export const titles: Record<EventKind, string> = {
   repair: 'Log repaired',
   fault: 'Fault injected',
   recover: 'Recovery',
+  compact: 'Log compacted',
+  install: 'Snapshot installed',
   violation: 'Safety violation',
 }
 export const actionName = (a: Action) => {

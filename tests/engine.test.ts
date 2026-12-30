@@ -17,10 +17,10 @@ const entry: Entry = { term: 1, request: 1, key: 'region', value: 'west' }
 
 // Drive a single server with explicitly reordered / duplicated RPCs. The
 // simulator does not normally duplicate packets, but repeated probes can occur.
-function fixture(size = 3) {
+function fixture(size = 3, compactAfter = Infinity) {
   const events: LabEvent[] = []
   const cluster: Cluster = {
-    events, now: 100, quorum: Math.ceil(size / 2), replicas: [],
+    events, now: 100, quorum: Math.ceil(size / 2), compactAfter, replicas: [],
     network: new Network(45), monitor: new Monitor(events),
   }
   cluster.replicas = Array.from({ length: size }, (_, i) => new Replica(cluster, i, 45))

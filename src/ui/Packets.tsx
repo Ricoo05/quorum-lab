@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import type { Packet, Trace } from '../model.ts'
 import { letter, seconds } from './format.ts'
 
-const kind = { append: 'AppendEntries', ack: 'Append reply', vote: 'RequestVote', ballot: 'Vote reply' }
+const kind = { append: 'AppendEntries', snapshot: 'InstallSnapshot', ack: 'Append reply', vote: 'RequestVote', ballot: 'Vote reply' }
 const result = (p: Packet, time: number) => {
   if (p.dropAt !== undefined && p.dropAt <= time) return 'Dropped'
   return p.end <= time ? 'Delivered' : 'In flight'

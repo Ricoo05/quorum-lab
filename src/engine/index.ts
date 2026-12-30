@@ -52,14 +52,15 @@ function capture({ now: at, network, replicas }: Cluster, frames: Frame[]) {
  * Discrete event simulation for a validated scenario. At each timestamp,
  * client and fault actions run in input order, then packets in send order,
  * then expired timers in server ID order. A timely append beats a timeout.
+ * Snapshots that finish writing at this instant replace their entries last.
  */
 export function simulate(scenario: Scenario): Trace {
-  const { size, seed, duration, mode } = scenario
+  const { size, seed, duration, mode, compactAfter = Infinity } = scenario
   const quorum = Math.floor(size / 2) + (mode === 'raft' ? 1 : 0)
   const network = new Network(seed)
   const events: LabEvent[] = []
   const frames: Frame[] = []
-  const cluster: Cluster = { now: 0, network, quorum, events, monitor: new Monitor(events), replicas: [] }
+  const cluster: Cluster = { now: 0, network, quorum, compactAfter, events, monitor: new Monitor(events), replicas: [] }
   const replicas = Array.from({ length: size }, (_, i) => new Replica(cluster, i, seed))
   cluster.replicas = replicas
   const actions = scenario.actions.map((action, i) => ({ action, request: i + 1 }))
@@ -74,11 +75,15 @@ export function simulate(scenario: Scenario): Trace {
     for (const replica of replicas) {
       if (replica.deadline === cluster.now) replica.timeout()
     }
+    for (const replica of replicas) {
+      if (replica.snapshotAt === cluster.now) replica.compact()
+    }
     capture(cluster, frames)
     cluster.now = Math.min(
       actions[cursor]?.action.at ?? Infinity,
       network.nextDelivery,
       ...replicas.map(r => r.deadline),
+      ...replicas.map(r => r.snapshotAt),
     )
   }
   return { frames, packets: network.packets, events, quorum }

@@ -51,6 +51,7 @@ node scripts/cli.ts verify leader-crash examples/packet-storm.json
 | [Leader crash](../examples/leader-crash.json) | One request targets the stopped leader. A later request for the same value succeeds with a distinct request ID. |
 | [Quorum loss](../examples/quorum-loss.json) | Three of seven peers stay online. The pending write commits only after a fourth peer returns. |
 | [Packet storm](../examples/packet-storm.json) | Delay and loss disrupt elections. Restoring the network allows fresh writes to commit. |
+| [Snapshot catch-up](../examples/snapshot-catch-up.json) | E returns after the entries it needs were compacted, and installs a snapshot. |
 | [Conflicting commits](../examples/conflicting-commits.json) | The reduced threshold lets two isolated groups independently commit different values. |
 
 Each request ID is its one-based position in the action list, including faults. A write is **committed** when any replica first applies it, **rejected** if routing or the recipient explicitly declines it, and **uncommitted** otherwise at the end of the run. A discarded write can stay uncommitted forever. Latencies measure virtual milliseconds from issue to first observed commit. The p50 and p95 use nearest ranks on committed writes only and are null with no samples.
@@ -68,7 +69,7 @@ Invalid input exits with status 2. Add `--json` to any command for structured ou
 
 ## Write a scenario
 
-Start from a file in [examples](../examples). The parser accepts version 1 and requires a name of 1–80 characters, an integer seed of 1–2,147,483,647, size 3, 5 or 7, mode `raft` or `unsafe`, duration of 1,000–30,000 ms and up to 100 actions. The CLI accepts files up to 128 KiB.
+Start from a file in [examples](../examples). The parser accepts version 1 and requires a name of 1–80 characters, an integer seed of 1–2,147,483,647, size 3, 5 or 7, mode `raft` or `unsafe`, duration of 1,000–30,000 ms and up to 100 actions. The optional `compactAfter` (1–100) turns on [log compaction](protocol.md#log-compaction) once that many committed entries accumulate. The CLI accepts files up to 128 KiB.
 
 Each action has an integer `at` in milliseconds between zero and the duration, inclusive. List them in chronological order. At equal times, actions run in file order before packet deliveries and timers. Node IDs start at zero, so A is 0 and B is 1.
 
