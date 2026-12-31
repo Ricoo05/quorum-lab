@@ -16,6 +16,12 @@ const WORKERS: usize = 24;
 // of the workers always leaves a third for the shards that still have a quorum.
 const PER_SHARD: usize = WORKERS / 3;
 
+// Only an omitted field means an unconditional public write. If present,
+// expected must be a number, even though internal commands encode None as null.
+fn expected_version<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<u64>, D::Error> {
+    u64::deserialize(input).map(Some)
+}
+
 // Require explicit values, including for an intentional write of "".
 // Peers send the canonical Command already produced at public ingress.
 #[derive(Deserialize)]
@@ -31,6 +37,7 @@ enum Request {
         key: String,
         value: String,
         id: String,
+        #[serde(default, deserialize_with = "expected_version")]
         expected: Option<u64>,
     },
     Status {},
@@ -325,6 +332,22 @@ pub fn serve(node: u64, base: u16, dir: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn public_put_distinguishes_absent_null_and_numeric_versions() {
+        let mut request = json!({"op":"put","key":"k","value":"v","id":"r"});
+        let public = |r: &Value| decode(&serde_json::to_vec(r).unwrap(), false);
+        let blind = public(&request).unwrap();
+        assert_eq!(blind.expected, None);
+        let forwarded = serde_json::to_vec(&blind).unwrap();
+        assert_eq!(decode(&forwarded, true).unwrap().expected, None);
+        request["expected"] = Value::Null;
+        assert!(public(&request).is_none());
+        for version in [0, 42, i64::MAX as u64] {
+            request["expected"] = json!(version);
+            assert_eq!(public(&request).unwrap().expected, Some(version));
+        }
+    }
 
     #[test]
     fn refused_slots_do_not_change_the_count() {

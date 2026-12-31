@@ -43,7 +43,7 @@ One UTF-8 JSON object per TCP connection, terminated by a newline. The response 
 
 | Operation | Contract |
 | --- | --- |
-| `put` | Requires key, value and id. Omit expected for an unconditional write. Set expected to 0 for create-only or to the last observed version for compare-and-swap. |
+| `put` | Requires key, value and id. Omit `expected` for an unconditional write. Set it to 0 for create-only or to the last observed version for compare-and-swap. Explicit `null` returns `invalid` and leaves the key unchanged. |
 | `get` | Requires key. Enters the Raft log and waits for application. A missing key returns missing, version 0 and an empty value. |
 | `peek` | Requires key. Reads this process only. Can be stale or return not_hosted. Intended for diagnostics. |
 | `status`, `metrics` | Return this node's counters and local shard samples. Leader 0 means unknown. |

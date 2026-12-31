@@ -65,6 +65,18 @@ try {
   initial.error = (e as Error).message
 }
 
+// Each history entry owns a draft. Revisiting a URL via Back/Forward restores
+// that visit, while opening the same link again starts from its shared inputs.
+let nextSlot = 0
+const newSlot = () => `${performance.timeOrigin}:${++nextSlot}`
+function visitSlot(): string {
+  if (history.state?.slot) return history.state.slot
+  const slot = newSlot()
+  history.replaceState({ ...history.state, slot }, '')
+  return slot
+}
+const initialSlot = location.hash === '#system' || initial.error ? null : visitSlot()
+
 function Brand() {
   return (
     <div className="brand">
@@ -93,11 +105,8 @@ function App() {
   const [past, setPast] = useState<Checkpoint[]>([])
   const [future, setFuture] = useState<Checkpoint[]>([])
   const file = useRef<HTMLInputElement>(null)
-  // A visit to System design can separate multiple bare URLs. Keep their
-  // drafts distinct without writing simulation inputs into the address bar.
-  const drafts = useRef(new Map<number, View>())
-  const slot = useRef<number>(history.state?.slot ?? 0)
-  const nextSlot = useRef(slot.current)
+  const drafts = useRef(new Map<string, View>())
+  const slot = useRef(initialSlot)
   const runs = useMemo(
     () => ({
       raft: run({ ...scenario, mode: 'raft' }),
@@ -128,7 +137,7 @@ function App() {
 
   function simulator(comparing: boolean) {
     if (system) {
-      slot.current = ++nextSlot.current
+      slot.current = newSlot()
       history.pushState({ slot: slot.current }, '', location.pathname + location.search)
       setSystem(false)
     }
@@ -246,10 +255,8 @@ function App() {
 
   useEffect(() => {
     function follow(event: HashChangeEvent) {
-      // The bare URL carries no replay data. Remember the local run before
-      // leaving it, even if several shared links are visited before Back.
-      if (!new URL(event.oldURL).hash) drafts.current.set(slot.current, { scenario, time, compare })
-      slot.current = history.state?.slot ?? 0
+      if (slot.current) drafts.current.set(slot.current, { scenario, time, compare })
+      slot.current = null
       try {
         const hash = new URL(event.newURL).hash
         const designing = hash === '#system'
@@ -259,8 +266,10 @@ function App() {
           setPlaying(false)
           return
         }
-        const view = hash ? readLink(hash) : (drafts.current.get(slot.current) ?? defaultView)
+        const destination = visitSlot()
+        const view = drafts.current.get(destination) ?? (hash ? readLink(hash) : defaultView)
         if (!view) return
+        slot.current = destination
         if (view.scenario !== scenario || view.time !== time) load(view.scenario, view.time)
         setCompare(view.compare)
       } catch (e) {

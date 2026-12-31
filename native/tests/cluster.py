@@ -214,6 +214,11 @@ def cas_test(cluster, contenders):
     require(value_of(missing) == (0, ""), "Wrong absence marker")
     create = dict(op="put", key=key, id="create", value="initial", expected=0)
     start, _ = cluster.call(2, create)
+    # A missing client-side version must never turn a conditional update into a blind write.
+    invalid = dict(op="put", key=key, id="null-version", value="unexpected", expected=None)
+    cluster.call(1, invalid, "invalid")
+    read, _ = cluster.call(3, dict(op="get", key=key))
+    require(value_of(read) == value_of(start), "Explicit null overwrote an existing key")
     gate = Barrier(contenders, timeout=8)
 
     def attempt(i):

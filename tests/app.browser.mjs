@@ -518,6 +518,34 @@ test('Back restores the unlinked simulator and Forward reopens the shared compar
   await checkComparison()
 })
 
+test('Back restores edits to a shared visit without changing a fresh visit to the same link', async (t) => {
+  const hash = '#case=leader-isolation&t=1495'
+  const page = await open(t, false, hash)
+  const original = await download(page, 'Export scenario')
+  await click(page, 'Write data')
+  await click(dialog(page), 'Submit write')
+  await seek(page, 2333)
+  await click(page, 'Compare')
+  const edited = await download(page, 'Export scenario')
+  assert.notDeepEqual(edited, original)
+
+  await click(page, 'System design')
+  await page.getByRole('heading', { name: 'Sharded key-value store' }).waitFor()
+  await page.goBack()
+  await timeline(page).waitFor()
+  assert.equal(await now(page), 2333)
+  assert.equal(await button(page, 'Compare').getAttribute('aria-pressed'), 'true')
+  assert.deepEqual(await download(page, 'Export scenario'), edited)
+
+  await page.goForward()
+  await page.getByRole('heading', { name: 'Sharded key-value store' }).waitFor()
+  await page.goto(url + hash)
+  await timeline(page).waitFor()
+  assert.equal(await now(page), 1495)
+  assert.equal(await button(page, 'Simulator').getAttribute('aria-pressed'), 'true')
+  assert.deepEqual(await download(page, 'Export scenario'), original)
+})
+
 test('Back preserves local edits and the playhead across multiple shared links', async (t) => {
   const page = await open(t)
   await click(page, 'Write data')
